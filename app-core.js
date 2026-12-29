@@ -5,7 +5,7 @@
  */
 
 // Tempel URL Web App Google Apps Script Anda di dalam tanda kutip di bawah ini
-const GAS_URL = "";
+const GAS_URL = "https://script.google.com/macros/s/AKfycby5U2PgjXkX7OBK3ZKAKRsYJ6v9zePhByxiNrcxfClPeNTOCB2M28MXJRy0w1bxOY08tw/exec";
 
 const BILLABLE_STATUSES = ['Hadir', 'Izin', 'Alpa'];
 const ABSEN_OPTIONS = ['Hadir', 'Izin', 'Izin (Pengganti)', 'Alpa'];
