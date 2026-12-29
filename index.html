@@ -2,73 +2,43 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Bimbel Platinum — Sistem Manajemen Bimbel</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bimbel Platinum — Manajemen Jadwal & Administrasi</title>
+  <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-weight='800' font-size='28'%3EBP%3C/text%3E%3C/svg%3E" />
 
-  <!-- Font Plus Jakarta Sans & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
 
-  <!-- Tailwind CSS via CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
-
-  <!-- Lucide Icons, html2canvas, jsPDF via CDN -->
   <script src="https://unpkg.com/lucide@latest"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 
-  <!-- Stylesheet Aplikasi -->
   <link rel="stylesheet" href="style.css" />
 </head>
-<body class="bg-slate-50 text-slate-800 antialiased">
+<body class="bg-slate-50 text-slate-900 antialiased selection:bg-blue-100 selection:text-blue-900">
+  <div id="app"></div>
 
-  <!-- Root Aplikasi -->
-  <div id="app" class="min-h-screen"></div>
-
-  <!-- Modal Container (Bottom Sheet di HP, Centered Modal di Desktop) -->
-  <div id="modal-root" class="fixed inset-0 z-50 hidden items-end md:items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-0 md:p-4 overflow-y-auto"></div>
-
-  <!-- Drawer Slide-Up Menu Lainnya (Khusus Admin Mobile) -->
-  <div id="mobile-drawer-root" class="fixed inset-0 z-40 hidden items-end justify-center bg-slate-900/50 backdrop-blur-[1px] md:hidden"></div>
-
-  <!-- Offscreen Host untuk Export PNG/PDF Anti-Gepeng -->
-  <div id="export-offscreen-host"></div>
+  <!-- Modal Container -->
+  <div id="modal-root" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4">
+    <div id="modal-box" class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden animate-modal-in"></div>
+  </div>
 
   <!-- Loading Overlay -->
-  <div id="loading-overlay" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-900/40 backdrop-blur-[2px]">
-    <div class="bg-white rounded-2xl shadow-xl px-6 py-5 flex items-center gap-4 border border-slate-100">
-      <div class="w-7 h-7 border-4 border-t-transparent rounded-full animate-spin" style="border-color: var(--brand); border-top-color: transparent;"></div>
-      <div>
-        <p id="loading-text" class="text-sm font-semibold text-slate-800">Menyinkronkan data...</p>
-        <p class="text-xs text-slate-500">Mohon tunggu sebentar</p>
-      </div>
+  <div id="loading-overlay" class="hidden fixed inset-0 z-[60] bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 px-5 py-4 flex items-center gap-3 max-w-xs">
+      <div class="w-5 h-5 rounded-full border-2 border-slate-200 border-t-[var(--brand)] animate-spin shrink-0"></div>
+      <span id="loading-text" class="text-xs sm:text-sm font-bold text-slate-800">Memuat data...</span>
     </div>
   </div>
 
   <!-- Toast Container -->
-  <div id="toast-root" class="fixed top-4 right-4 md:top-auto md:bottom-4 z-[70] flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
+  <div id="toast-root" class="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 max-w-sm pointer-events-none"></div>
 
-  <!-- Modul Script (urutan jangan diubah) -->
   <script src="app-core.js"></script>
   <script src="app-shell.js"></script>
   <script src="app-schedule.js"></script>
   <script src="app-admin.js"></script>
-
-  <!-- Bootstrap Aplikasi -->
-  <script>
-    document.getElementById('modal-root').addEventListener('click', (e) => {
-      if (e.target.id === 'modal-root') closeModal();
-    });
-
-    window.addEventListener('beforeunload', (e) => {
-      if (typeof getDraftJadwalCount === 'function' && getDraftJadwalCount() > 0) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    });
-
-    initApp();
-  </script>
 </body>
 </html>
