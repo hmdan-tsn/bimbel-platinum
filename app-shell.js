@@ -1,627 +1,921 @@
 /**
  * =========================================================================
- * BIMBEL PLATINUM — SHELL UI, MODAL CEPAT, LOGIN, DASHBOARD & PUBLIK (V3.1)
+ * BIMBEL PLATINUM — SHELL (INIT, LOGIN, PUBLIK, NAVIGASI, PROFIL & DASHBOARD)
  * =========================================================================
  */
 
-/**
- * =========================================================================
- * 1. LOADING, TOAST & MODAL TANPA KEDIP
- * =========================================================================
- */
-function showLoading(show, text = 'Memuat data...') {
-  const el = document.getElementById('loading-overlay');
-  const tx = document.getElementById('loading-text');
-  if (!el) return;
-  if (tx) tx.textContent = text;
-  el.classList.toggle('hidden', !show);
+const TAB_META = {
+  dashboard:  { label: 'Dashboard',        short: 'Home',     icon: 'layout-dashboard', adminOnly: false },
+  jadwal:     { label: 'Jadwal KBM',       short: 'Jadwal',   icon: 'calendar-days',    adminOnly: false },
+  absensi:    { label: 'Absensi & Jurnal', short: 'Absensi',  icon: 'clipboard-check',  adminOnly: false },
+  rekap:      { label: 'Rekap Kehadiran',  short: 'Rekap',    icon: 'bar-chart-3',      adminOnly: false },
+  tagihan:    { label: 'Tagihan & Nota',   short: 'Tagihan',  icon: 'receipt',          adminOnly: true  },
+  fee:        { label: 'Fee Pengajar',     short: 'Fee',      icon: 'wallet',           adminOnly: false },
+  murid:      { label: 'Data Murid',       short: 'Murid',    icon: 'users',            adminOnly: true  },
+  kelompok:   { label: 'Kelompok Belajar', short: 'Kelompok', icon: 'layers',           adminOnly: true  },
+  master:     { label: 'Master Data',      short: 'Master',   icon: 'database',         adminOnly: true  },
+  pengaturan: { label: 'Pengaturan',       short: 'Setting',  icon: 'settings',         adminOnly: true  }
+};
+
+const DRAWER_ADMIN_TABS = ['rekap', 'fee', 'murid', 'kelompok', 'master', 'pengaturan'];
+let _isManualRefreshing = false;
+
+function getAllowedTabsForUser() {
+  const isAdmin = STATE.user?.Role === 'Admin';
+  return Object.keys(TAB_META).filter(k => isAdmin || !TAB_META[k].adminOnly);
 }
 
-function showToast(msg, type = 'success') {
-  const root = document.getElementById('toast-root');
-  if (!root) return;
-  const styles = {
-    success: 'bg-emerald-600 text-white',
-    error: 'bg-rose-600 text-white',
-    warning: 'bg-amber-500 text-amber-950',
-    info: 'bg-slate-900 text-white'
-  };
-  const item = document.createElement('div');
-  item.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-xs sm:text-sm font-bold transition-all duration-200 ${styles[type] || styles.info}`;
-  item.textContent = msg;
-  root.appendChild(item);
-  setTimeout(() => {
-    item.style.opacity = '0';
-    item.style.transform = 'translateY(6px)';
-    setTimeout(() => item.remove(), 220);
-  }, 3000);
+function safeDraftCount() {
+  return typeof getDraftJadwalCount === 'function' ? getDraftJadwalCount() : 0;
 }
 
-function openModal(html, maxWidthClass = 'max-w-xl') {
-  const root = document.getElementById('modal-root');
-  const box = document.getElementById('modal-box');
-  if (!root || !box) return;
-  box.className = `bg-white rounded-2xl shadow-2xl border border-slate-200 w-full ${maxWidthClass} max-h-[92vh] flex flex-col overflow-hidden animate-modal-in`;
-  box.innerHTML = html;
-  root.classList.remove('hidden');
-  refreshIcons(box);
+function safeResetDraft() {
+  if (typeof resetJadwalDraftState === 'function') resetJadwalDraftState();
 }
 
-function updateModalContent(html) {
-  const box = document.getElementById('modal-box');
-  if (!box) return;
-  box.innerHTML = html;
-  refreshIcons(box);
-}
-
-function closeModal() {
-  const root = document.getElementById('modal-root');
-  const box = document.getElementById('modal-box');
-  if (root) root.classList.add('hidden');
-  if (box) box.innerHTML = '';
-}
-
-function openConfirmModal(title, message, onConfirm, confirmLabel = 'Ya, Lanjutkan') {
-  window.__confirmCb = onConfirm;
-  openModal(`
-    <div class="p-6 space-y-4">
-      <h3 class="text-lg font-extrabold text-slate-900">${esc(title)}</h3>
-      <p class="text-sm text-slate-600 leading-relaxed">${esc(message)}</p>
-      <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
-        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
-        <button type="button" id="btn-confirm-exec" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">${esc(confirmLabel)}</button>
-      </div>
-    </div>
-  `, 'max-w-md');
-
-  const btn = document.getElementById('btn-confirm-exec');
-  if (btn) {
-    btn.onclick = async () => {
-      const cb = window.__confirmCb;
-      window.__confirmCb = null;
-      closeModal();
-      if (typeof cb === 'function') await cb();
-    };
-  }
-}
-
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    const root = document.getElementById('modal-root');
-    if (root && !root.classList.contains('hidden')) closeModal();
+// Lindungi draft jadwal agar tidak hilang bila tab tidak sengaja ditutup / di-reload
+window.addEventListener('beforeunload', (e) => {
+  if (safeDraftCount() > 0) {
+    e.preventDefault();
+    e.returnValue = '';
   }
 });
 
 /**
  * =========================================================================
- * 2. NAVIGASI, SHELL APLIKASI & LOGIN
+ * INISIALISASI APLIKASI
  * =========================================================================
  */
-function getNavItems() {
-  const isAdmin = STATE.user?.Role === 'Admin';
-  const base = [
-    { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' },
-    { id: 'jadwal', label: 'Jadwal KBM', icon: 'calendar-days' },
-    { id: 'absensi', label: 'Absensi & Jurnal', icon: 'clipboard-check' },
-    { id: 'rekap', label: 'Rekap', icon: 'bar-chart-3' }
-  ];
-  if (isAdmin) {
-    base.push(
-      { id: 'tagihan', label: 'Tagihan & Nota', icon: 'receipt' },
-      { id: 'fee', label: 'Fee Pengajar', icon: 'wallet' },
-      { id: 'murid', label: 'Data Murid', icon: 'users' },
-      { id: 'kelompok', label: 'Kelompok Belajar', icon: 'layers' },
-      { id: 'master', label: 'Master Data', icon: 'database' },
-      { id: 'pengaturan', label: 'Pengaturan', icon: 'settings' }
-    );
-  } else {
-    base.push({ id: 'fee', label: 'Fee Saya', icon: 'wallet' });
-  }
-  return base;
-}
-
-function renderLoginPage() {
-  const app = document.getElementById('app');
-  const nama = STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM';
-  const pubUrl = new URL(window.location.href);
-  pubUrl.searchParams.set('mode', 'public');
-
-  app.innerHTML = `
-    <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-100 via-white to-blue-50">
-      <div class="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200 p-6 sm:p-8 space-y-6">
-        <div class="flex flex-col items-center text-center gap-3">
-          ${renderLogoHTML('w-16 h-16', 'rounded-2xl')}
-          <div>
-            <h1 class="text-xl font-extrabold text-slate-900">${esc(nama)}</h1>
-            <p class="text-xs text-slate-500 font-medium mt-0.5">Masuk untuk mengelola jadwal, absensi & administrasi</p>
-          </div>
-        </div>
-
-        <form id="form-login" class="space-y-4 text-sm">
-          <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">Username</label>
-            <input name="username" required autocomplete="username" placeholder="Masukkan username..."
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 ring-brand" />
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">Password</label>
-            <input type="password" name="password" required autocomplete="current-password" placeholder="••••••"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 ring-brand" />
-          </div>
-          <button type="submit" class="w-full py-3 rounded-xl bg-brand hover-brand text-white font-extrabold text-sm shadow-sm transition">
-            Masuk
-          </button>
-        </form>
-
-        <div class="pt-4 border-t border-slate-100 text-center">
-          <a href="${esc(pubUrl.toString())}" class="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline">
-            <i data-lucide="calendar" class="w-3.5 h-3.5"></i> Lihat Jadwal Publik (Tanpa Login)
-          </a>
-        </div>
-      </div>
-    </div>
-  `;
-  refreshIcons(app);
-
-  document.getElementById('form-login').onsubmit = handleLoginSubmit;
-}
-
-async function handleLoginSubmit(e) {
-  e.preventDefault();
-  const fd = Object.fromEntries(new FormData(e.target).entries());
-  try {
-    const user = await apiPost('login', fd, { loadingText: 'Memverifikasi akun...' });
-    STATE.user = user;
-    localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(user));
-
-    const cached = loadDataCache(user.Role);
-    if (cached) {
-      STATE.data = cached;
-      applyTheme(STATE.data?.Setting?.Theme_Color);
-      applyFavicon();
-      renderAppShell();
-      refreshData({ silent: true }).then(() => renderAppShell()).catch(() => {});
-    } else {
-      await refreshData({ silent: false });
-      renderAppShell();
+async function initApp() {
+  // Mode jadwal publik (read-only tanpa login)
+  if (STATE.isPublicMode) {
+    try {
+      const pub = await apiGetPublic();
+      STATE.data = pub;
+      applyTheme(pub?.Setting?.Theme_Color || '#1d4ed8');
+      updateDocumentTitle();
+      renderPublicSchedulePage();
+    } catch (err) {
+      renderFatalState('Gagal Memuat Jadwal Publik', err.message, () => initApp(), true);
     }
-    showToast(`Selamat datang, ${user.Nama_Tampil}!`);
-  } catch (err) {
-    showToast(err.message, 'error');
+    return;
   }
-}
 
-function handleLogout() {
-  const draftCount = typeof getDraftJadwalCount === 'function' ? getDraftJadwalCount() : 0;
-  const msg = draftCount > 0
-    ? `Anda memiliki ${draftCount} perubahan jadwal draft yang belum disimpan. Yakin ingin keluar?`
-    : 'Keluar dari sesi akun saat ini?';
-  openConfirmModal('Keluar Aplikasi?', msg, () => {
-    localStorage.removeItem(STORAGE_KEY_USER);
-    STATE.user = null;
-    if (typeof resetJadwalDraftState === 'function') resetJadwalDraftState();
+  // Cek sesi login tersimpan
+  try {
+    const rawSession = localStorage.getItem(STORAGE_KEY_SESSION);
+    if (rawSession) {
+      const parsed = JSON.parse(rawSession);
+      if (parsed && parsed.user && parsed.user.ID_User) STATE.user = parsed.user;
+    }
+  } catch (e) {
+    localStorage.removeItem(STORAGE_KEY_SESSION);
+  }
+
+  if (!STATE.user) {
+    // Muat cache hanya untuk tema/logo halaman login jika ada
+    try {
+      const rawCache = localStorage.getItem(STORAGE_KEY_CACHE);
+      if (rawCache) {
+        const c = JSON.parse(rawCache);
+        if (c?.data?.Setting) {
+          STATE.data = { Setting: c.data.Setting };
+          applyTheme(c.data.Setting.Theme_Color || '#1d4ed8');
+        }
+      }
+    } catch (e) {}
     renderLoginPage();
-  }, 'Ya, Keluar');
-}
-
-function renderAppShell() {
-  if (!STATE.user) return renderLoginPage();
-  const app = document.getElementById('app');
-  const navItems = getNavItems();
-  if (!navItems.some(n => n.id === STATE.currentTab)) STATE.currentTab = 'dashboard';
-
-  const nama = STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM';
-  const ta = STATE.data?.Setting?.Tahun_Ajaran || '';
-  const draftCount = typeof getDraftJadwalCount === 'function' ? getDraftJadwalCount() : 0;
-
-  app.innerHTML = `
-    <div class="min-h-screen flex flex-col lg:flex-row">
-      <!-- Sidebar Desktop -->
-      <aside class="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-20">
-        <div class="h-16 px-4 flex items-center gap-3 border-b border-slate-100">
-          ${renderLogoHTML('w-10 h-10', 'rounded-xl')}
-          <div class="min-w-0">
-            <h1 class="text-sm font-extrabold text-slate-900 truncate leading-tight">${esc(nama)}</h1>
-            ${ta ? `<p class="text-[11px] font-semibold text-slate-400 truncate">${esc(ta)}</p>` : ''}
-          </div>
-        </div>
-
-        <nav class="flex-1 overflow-y-auto p-3 space-y-1">
-          ${navItems.map(n => {
-            const active = STATE.currentTab === n.id;
-            return `
-              <button data-nav-tab="${n.id}" onclick="switchTab('${n.id}')"
-                class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition ${active ? 'bg-brand text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}">
-                <span class="flex items-center gap-2.5 min-w-0">
-                  <i data-lucide="${n.icon}" class="w-4 h-4 shrink-0"></i>
-                  <span class="truncate">${esc(n.label)}</span>
-                </span>
-                ${n.id === 'jadwal' && draftCount > 0 ? `<span data-draft-badge class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-amber-950">${draftCount}</span>` : ''}
-              </button>
-            `;
-          }).join('')}
-        </nav>
-
-        <div class="p-3 border-t border-slate-100">
-          <div onclick="openProfileModal()" class="flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-50 cursor-pointer">
-            ${renderAvatarHTML(STATE.user, 'w-9 h-9', 'text-xs')}
-            <div class="min-w-0 flex-1">
-              <p class="text-xs font-extrabold text-slate-900 truncate">${esc(STATE.user.Nama_Tampil)}</p>
-              <p class="text-[10px] font-semibold text-slate-500">${esc(STATE.user.Role)}</p>
-            </div>
-            <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-          </div>
-        </div>
-      </aside>
-
-      <!-- Main Area -->
-      <div class="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <!-- Topbar -->
-        <header class="sticky top-0 z-20 h-14 sm:h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <button onclick="openMobileDrawer()" class="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50">
-              <i data-lucide="menu" class="w-4 h-4"></i>
-            </button>
-            <div class="lg:hidden">${renderLogoHTML('w-8 h-8', 'rounded-lg')}</div>
-            <div class="min-w-0">
-              <h2 id="page-title" class="text-sm sm:text-base font-extrabold text-slate-900 truncate">
-                ${esc(navItems.find(n => n.id === STATE.currentTab)?.label || 'Dashboard')}
-              </h2>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button onclick="handleManualRefresh()" title="Sinkronkan Data Terbaru"
-              class="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1.5">
-              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-              <span class="hidden sm:inline">Sinkron</span>
-            </button>
-            <button onclick="openProfileModal()" class="lg:hidden p-1 rounded-full">
-              ${renderAvatarHTML(STATE.user, 'w-8 h-8', 'text-[11px]')}
-            </button>
-            <button onclick="handleLogout()" title="Keluar"
-              class="p-2 rounded-xl border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-600">
-              <i data-lucide="log-out" class="w-4 h-4"></i>
-            </button>
-          </div>
-        </header>
-
-        <!-- Page Content -->
-        <main id="main-content" class="flex-1 p-3 sm:p-5 lg:p-6 max-w-[1440px] w-full mx-auto space-y-4"></main>
-      </div>
-    </div>
-
-    <!-- Drawer Mobile -->
-    <div id="mobile-drawer" class="hidden fixed inset-0 z-40 lg:hidden">
-      <div onclick="closeMobileDrawer()" class="absolute inset-0 bg-slate-900/50"></div>
-      <div class="relative w-72 max-w-[82vw] h-full bg-white shadow-2xl flex flex-col">
-        <div class="h-16 px-4 flex items-center justify-between border-b border-slate-100">
-          <div class="flex items-center gap-2.5 min-w-0">
-            ${renderLogoHTML('w-9 h-9', 'rounded-xl')}
-            <span class="text-sm font-extrabold text-slate-900 truncate">${esc(nama)}</span>
-          </div>
-          <button onclick="closeMobileDrawer()" class="p-1.5 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
-        </div>
-        <nav class="flex-1 overflow-y-auto p-3 space-y-1">
-          ${navItems.map(n => {
-            const active = STATE.currentTab === n.id;
-            return `
-              <button onclick="switchTab('${n.id}'); closeMobileDrawer();"
-                class="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold ${active ? 'bg-brand text-white' : 'text-slate-600 hover:bg-slate-100'}">
-                <span class="flex items-center gap-2.5">
-                  <i data-lucide="${n.icon}" class="w-4 h-4"></i>
-                  <span>${esc(n.label)}</span>
-                </span>
-                ${n.id === 'jadwal' && draftCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-amber-950">${draftCount}</span>` : ''}
-              </button>
-            `;
-          }).join('')}
-        </nav>
-      </div>
-    </div>
-  `;
-
-  refreshIcons(app);
-  renderCurrentTab();
-}
-
-function openMobileDrawer() {
-  const el = document.getElementById('mobile-drawer');
-  if (el) el.classList.remove('hidden');
-}
-
-function closeMobileDrawer() {
-  const el = document.getElementById('mobile-drawer');
-  if (el) el.classList.add('hidden');
-}
-
-function switchTab(tabId) {
-  STATE.currentTab = tabId;
-  // Update gaya tombol navigasi tanpa merender ulang seluruh shell
-  const navItems = getNavItems();
-  const titleEl = document.getElementById('page-title');
-  if (titleEl) titleEl.textContent = navItems.find(n => n.id === tabId)?.label || 'Dashboard';
-
-  document.querySelectorAll('[data-nav-tab]').forEach(btn => {
-    const active = btn.dataset.navTab === tabId;
-    btn.className = `w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition ${active ? 'bg-brand text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'}`;
-  });
-  renderCurrentTab();
-}
-
-function renderCurrentTab() {
-  const main = document.getElementById('main-content');
-  if (!main) return;
-
-  // Pertahankan fokus & posisi kursor bila sedang mengetik di kotak pencarian
-  const activeEl = document.activeElement;
-  const activeId = activeEl && activeEl.id && main.contains(activeEl) ? activeEl.id : '';
-  const selStart = activeId && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
-  const selEnd = activeId && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
-
-  let html = '';
-  switch (STATE.currentTab) {
-    case 'dashboard': html = renderDashboardHTML(); break;
-    case 'jadwal': html = renderJadwalHTML(); break;
-    case 'absensi': html = renderAbsensiHTML(); break;
-    case 'rekap': html = renderRekapHTML(); break;
-    case 'tagihan': html = renderTagihanHTML(); break;
-    case 'fee': html = renderFeeHTML(); break;
-    case 'murid': html = renderMuridHTML(); break;
-    case 'kelompok': html = renderKelompokHTML(); break;
-    case 'master': html = renderMasterHTML(); break;
-    case 'pengaturan': html = renderPengaturanHTML(); break;
-    default: html = renderDashboardHTML();
+    return;
   }
 
-  main.innerHTML = html;
-  refreshIcons(main);
-
-  if (activeId) {
-    const restored = document.getElementById(activeId);
-    if (restored) {
-      restored.focus();
-      if (selStart !== null && restored.setSelectionRange) {
-        try { restored.setSelectionRange(selStart, selEnd); } catch (e) {}
+  // Jika sudah login: render cepat dari cache jika tersedia, lalu sinkronkan background
+  let hasCache = false;
+  try {
+    const rawCache = localStorage.getItem(STORAGE_KEY_CACHE);
+    if (rawCache) {
+      const c = JSON.parse(rawCache);
+      if (c && c.data && c.userId === STATE.user.ID_User) {
+        STATE.data = c.data;
+        STATE.lastSyncTime = c.time || '';
+        STATE.syncStatus = 'synced';
+        applyTheme(STATE.data?.Setting?.Theme_Color || '#1d4ed8');
+        hasCache = true;
       }
     }
+  } catch (e) {}
+
+  if (hasCache) {
+    updateDocumentTitle();
+    renderAppShell();
+    try {
+      await refreshData({ silent: true });
+      renderAppShell();
+    } catch (err) {
+      STATE.syncStatus = 'offline';
+      updateSyncStatusUI();
+      showToast('Mode offline: menampilkan data cache terakhir.', 'warning');
+    }
+  } else {
+    try {
+      await refreshData({ silent: false });
+      renderAppShell();
+    } catch (err) {
+      renderFatalState('Gagal Menyinkronkan Data', err.message, () => initApp(), false);
+    }
+  }
+}
+
+function updateDocumentTitle() {
+  const nm = STATE.data?.Setting?.Nama_Bimbel || 'Bimbel Platinum';
+  document.title = STATE.isPublicMode ? `Jadwal — ${nm}` : `${nm} — Sistem Manajemen Bimbel`;
+}
+
+function renderFatalState(title, message, onRetry, showLoginLink = false) {
+  window.__fatalRetry = onRetry;
+  document.getElementById('app').innerHTML = `
+    <div class="min-h-screen flex items-center justify-center p-4 bg-slate-50">
+      <div class="bg-white rounded-3xl border border-slate-200 shadow-lg p-7 max-w-md w-full text-center space-y-4">
+        <div class="w-14 h-14 mx-auto rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+          <i data-lucide="wifi-off" class="w-7 h-7"></i>
+        </div>
+        <h2 class="text-lg font-extrabold text-slate-900">${esc(title)}</h2>
+        <p class="text-sm text-slate-600">${esc(message)}</p>
+        <div class="flex flex-wrap justify-center gap-2 pt-2">
+          <button onclick="window.__fatalRetry()" class="px-5 py-2.5 rounded-xl bg-brand hover-brand text-white text-sm font-bold">Coba Lagi</button>
+          ${showLoginLink
+            ? `<button onclick="goToLoginFromPublic()" class="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold">Ke Login</button>`
+            : `<button onclick="logout()" class="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold">Keluar</button>`}
+        </div>
+      </div>
+    </div>
+  `;
+  lucide.createIcons();
+}
+
+/**
+ * =========================================================================
+ * SINKRONISASI DATA & SESI PENGGUNA
+ * =========================================================================
+ */
+async function refreshData({ silent = false, _reSyncedRole = false } = {}) {
+  if (!STATE.user) return null;
+  STATE.syncStatus = 'syncing';
+  updateSyncStatusUI();
+
+  const prevRole = STATE.user.Role;
+  const prevIdPengajar = STATE.user.ID_Pengajar || '';
+
+  try {
+    const data = await apiPost('getAllData', {
+      role: prevRole,
+      idPengajar: prevIdPengajar
+    }, { silent });
+
+    STATE.data = data;
+
+    // Sinkronkan identitas user (termasuk Role & ID_Pengajar terbaru dari Admin)
+    let roleOrLinkChanged = false;
+    if (Array.isArray(data.Users) && STATE.user) {
+      const latestU = data.Users.find(u => u.ID_User === STATE.user.ID_User);
+      if (latestU) {
+        const nextRole = latestU.Role || STATE.user.Role;
+        const nextIdPengajar = latestU.ID_Pengajar || '';
+        roleOrLinkChanged = (nextRole !== prevRole) || (nextIdPengajar !== prevIdPengajar);
+
+        STATE.user = {
+          ...STATE.user,
+          Username: latestU.Username || STATE.user.Username,
+          Nama_Tampil: latestU.Nama_Tampil || STATE.user.Nama_Tampil,
+          Role: nextRole,
+          ID_Pengajar: nextIdPengajar,
+          Foto_URL: latestU.Foto_URL || '',
+          Foto_File_ID: latestU.Foto_File_ID || ''
+        };
+        localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user: STATE.user }));
+      }
+    }
+
+    // Jika Role / ID_Pengajar baru saja diubah Admin, tarik ulang data sesuai hak akses baru
+    if (roleOrLinkChanged && !_reSyncedRole) {
+      return await refreshData({ silent: true, _reSyncedRole: true });
+    }
+
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    STATE.lastSyncTime = timeStr;
+    STATE.syncStatus = 'synced';
+
+    try {
+      localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify({
+        userId: STATE.user.ID_User,
+        time: timeStr,
+        data
+      }));
+    } catch (e) {
+      // Abaikan jika kuota localStorage penuh
+    }
+
+    applyTheme(data?.Setting?.Theme_Color || '#1d4ed8');
+    updateDocumentTitle();
+    updateSyncStatusUI();
+    return data;
+  } catch (err) {
+    STATE.syncStatus = 'offline';
+    updateSyncStatusUI();
+    throw err;
+  }
+}
+
+function updateSyncStatusUI() {
+  const dot = document.getElementById('sync-dot');
+  const lbl = document.getElementById('sync-label');
+  if (!dot || !lbl) return;
+  if (STATE.syncStatus === 'syncing') {
+    dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+    lbl.textContent = 'Menyinkronkan...';
+  } else if (STATE.syncStatus === 'synced') {
+    dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+    lbl.textContent = STATE.lastSyncTime ? `Sinkron ${STATE.lastSyncTime}` : 'Tersinkron';
+  } else if (STATE.syncStatus === 'offline') {
+    dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+    lbl.textContent = 'Offline';
+  } else {
+    dot.className = 'w-2 h-2 rounded-full bg-slate-300';
+    lbl.textContent = 'Siap';
   }
 }
 
 async function handleManualRefresh() {
-  try {
-    await refreshData({ silent: false, fresh: true });
-    renderAppShell();
-    showToast('Data terbaru berhasil disinkronkan!');
-  } catch (err) {
-    showToast('Gagal sinkron: ' + err.message, 'error');
-  }
-}
+  if (_isManualRefreshing) return;
 
-/**
- * =========================================================================
- * 3. DASHBOARD
- * =========================================================================
- */
-function renderDashboardHTML() {
-  const cfg = getDashboardConfig();
-  const isAdmin = STATE.user?.Role === 'Admin';
-  const todayYmd = toYMD(new Date());
-  const curW = getCurrentWeekObj();
-  const curYm = todayYmd.slice(0, 7);
-  const pgjMap = {};
-  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[p.ID_Pengajar] = p; });
-  const rngMap = {};
-  (STATE.data?.Ruangan || []).forEach(r => { rngMap[r.ID_Ruangan] = r; });
-
-  const allSessions = STATE.data?.Jadwal_Sesi || [];
-  const mySessions = isAdmin ? allSessions : allSessions.filter(s => s.ID_Pengajar === STATE.user.ID_Pengajar);
-  const todaySessions = mySessions
-    .filter(s => s.Tanggal === todayYmd && s.Status_Sesi !== 'Kosong / Libur')
-    .sort((a, b) => (a.Jam_Mulai || '').localeCompare(b.Jam_Mulai || ''));
-
-  const weekPending = mySessions
-    .filter(s => s.Tanggal >= curW.startDate && s.Tanggal <= curW.endDate && s.Status_Sesi !== 'Selesai' && s.Status_Sesi !== 'Kosong / Libur')
-    .sort((a, b) => (a.Tanggal + a.Jam_Mulai).localeCompare(b.Tanggal + b.Jam_Mulai));
-
-  const aktifMurid = (STATE.data?.Murid || []).filter(m => m.Status === 'Aktif').length;
-  const aktifKelompok = getKelompokList().filter(k => k.Status !== 'Nonaktif').length;
-
-  let statsCards = '';
-  if (isAdmin) {
-    const bills = calculateStudentBills(curYm);
-    const totalMasuk = bills.reduce((s, b) => s + b.dibayar, 0);
-    const totalSisa = bills.reduce((s, b) => s + b.sisa, 0);
-    statsCards = `
-      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-        <p class="text-xs font-semibold text-slate-500">Sesi Hari Ini</p>
-        <p class="text-2xl font-extrabold text-slate-900 mt-1">${todaySessions.length}</p>
-        <p class="text-[11px] text-slate-500">${esc(getHariName(new Date()))}, ${esc(formatShortDate(todayYmd))}</p>
-      </div>
-      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-        <p class="text-xs font-semibold text-slate-500">Murid & Kelompok Aktif</p>
-        <p class="text-2xl font-extrabold text-brand mt-1">${aktifMurid}</p>
-        <p class="text-[11px] text-slate-500">${aktifKelompok} kelompok belajar</p>
-      </div>
-      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-        <p class="text-xs font-semibold text-slate-500">Pembayaran Masuk</p>
-        <p class="text-xl font-extrabold text-emerald-700 mt-1 truncate">${formatRp(totalMasuk)}</p>
-        <p class="text-[11px] text-slate-500">${esc(formatBulanNama(curYm))}</p>
-      </div>
-      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-        <p class="text-xs font-semibold text-slate-500">Sisa Piutang</p>
-        <p class="text-xl font-extrabold text-amber-700 mt-1 truncate">${formatRp(totalSisa)}</p>
-        <p class="text-[11px] text-slate-500">${weekPending.length} sesi belum diabsen</p>
-      </div>
-    `;
-  } else {
-    const myFee = getTeacherFeeData(curYm, STATE.user.ID_Pengajar)[0];
-    statsCards = `
-      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-        <p class="text-xs font-semibold text-slate-500">Jadwal Saya Hari Ini</p>
-        <p class="text-2xl font-extrabold text-slate-900 mt-1">${todaySessions.length}</p>
-        <p class="text-[11px] text-slate-500">${esc(getHariName(new Date()))}, ${esc(formatShortDate(todayYmd))}</p>
-      </div>
-      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-        <p class="text-xs font-semibold text-slate-500">Belum Diabsen Minggu Ini</p>
-        <p class="text-2xl font-extrabold text-amber-600 mt-1">${weekPending.length}</p>
-      </div>
-      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-        <p class="text-xs font-semibold text-slate-500">Pertemuan Bulan Ini</p>
-        <p class="text-2xl font-extrabold text-brand mt-1">${myFee ? myFee.totalPertemuan : 0}</p>
-      </div>
-      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-        <p class="text-xs font-semibold text-slate-500">Estimasi Fee Bulan Ini</p>
-        <p class="text-xl font-extrabold text-emerald-700 mt-1 truncate">${formatRp(myFee ? myFee.totalFee : 0)}</p>
-      </div>
-    `;
-  }
-
-  const bannerCls = cfg.bannerStyle === 'minimal'
-    ? 'bg-white border border-slate-200 text-slate-900'
-    : (cfg.bannerStyle === 'solid'
-        ? 'bg-brand text-white'
-        : 'bg-gradient-to-r from-[var(--brand)] to-slate-900 text-white');
-
-  const bannerHtml = cfg.showBanner ? `
-    <div class="${bannerCls} rounded-2xl p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
-      <div class="space-y-1">
-        <h3 class="text-lg sm:text-xl font-extrabold leading-tight">${esc(cfg.bannerTitle)}</h3>
-        <p class="text-xs sm:text-sm ${cfg.bannerStyle === 'minimal' ? 'text-slate-500' : 'opacity-85'}">${esc(cfg.bannerSubtitle)}</p>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <button onclick="switchTab('jadwal')" class="px-4 py-2 rounded-xl text-xs font-bold ${cfg.bannerStyle === 'minimal' ? 'bg-brand text-white' : 'bg-white text-slate-900'}">Buka Jadwal</button>
-        <button onclick="switchTab('absensi')" class="px-4 py-2 rounded-xl text-xs font-bold ${cfg.bannerStyle === 'minimal' ? 'bg-slate-100 text-slate-800' : 'bg-white/15 text-white border border-white/25'}">Isi Absensi</button>
-      </div>
-    </div>
-  ` : '';
-
-  const padCls = cfg.density === 'compact' ? 'p-3' : 'p-4';
-  const widgetBlocks = {
-    stats: `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">${statsCards}</div>`,
-    today: `
-      <div class="bg-white rounded-2xl border border-slate-200 ${padCls} shadow-xs space-y-3">
-        <div class="flex items-center justify-between">
-          <h4 class="text-sm font-extrabold text-slate-900">Jadwal Hari Ini (${todaySessions.length})</h4>
-          <button onclick="switchTab('jadwal')" class="text-xs font-bold text-brand hover:underline">Lihat Semua</button>
-        </div>
-        ${todaySessions.length === 0 ? `<p class="text-xs text-slate-400 py-4 text-center">Tidak ada sesi terjadwal hari ini.</p>` : `
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            ${todaySessions.map(s => {
-              const pgj = pgjMap[s.ID_Pengajar];
-              const rng = rngMap[s.ID_Ruangan];
-              const isDone = s.Status_Sesi === 'Selesai';
-              return `
-                <div class="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2.5">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="w-1.5 h-10 rounded-full shrink-0" style="background:${esc(pgj?.Warna_Hex || '#cbd5e1')}"></div>
-                    <div class="min-w-0">
-                      <p class="text-xs sm:text-sm font-extrabold text-slate-900 truncate">${esc(s.Kelas_Kelompok)} • ${esc(s.Mapel)}</p>
-                      <p class="text-[11px] text-slate-500 truncate">${esc(formatTimeRange(s.Jam_Mulai, s.Jam_Selesai))}${pgj ? ` • ${esc(pgj.Nama)}` : ''}${rng ? ` • ${esc(rng.Nama_Ruang)}` : ''}</p>
-                    </div>
-                  </div>
-                  <button onclick="openAbsensiModal('${esc(s.ID_Sesi)}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 ${isDone ? 'bg-emerald-50 text-emerald-700' : 'bg-brand text-white'}">
-                    ${isDone ? '✓ Selesai' : 'Absen'}
-                  </button>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        `}
-      </div>
-    `,
-    pending: `
-      <div class="bg-white rounded-2xl border border-slate-200 ${padCls} shadow-xs space-y-3">
-        <div class="flex items-center justify-between">
-          <h4 class="text-sm font-extrabold text-slate-900">Sesi Minggu Ini Belum Diabsen (${weekPending.length})</h4>
-          <button onclick="switchTab('absensi')" class="text-xs font-bold text-brand hover:underline">Buka Absensi</button>
-        </div>
-        ${weekPending.length === 0 ? `<p class="text-xs text-emerald-700 font-semibold py-3 text-center">✓ Semua sesi minggu ini sudah diabsen.</p>` : `
-          <div class="space-y-2">
-            ${weekPending.slice(0, 6).map(s => `
-              <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                <div class="min-w-0">
-                  <p class="font-bold text-slate-900 truncate">${esc(s.Kelas_Kelompok)} • ${esc(s.Mapel)}</p>
-                  <p class="text-[11px] text-slate-500">${esc(s.Hari)}, ${esc(formatShortDate(s.Tanggal))} • ${esc(formatTimeRange(s.Jam_Mulai, s.Jam_Selesai))}</p>
-                </div>
-                <button onclick="openAbsensiModal('${esc(s.ID_Sesi)}')" class="px-3 py-1.5 rounded-lg bg-brand text-white text-[11px] font-bold shrink-0">Isi Absen</button>
-              </div>
-            `).join('')}
-          </div>
-        `}
-      </div>
-    `,
-    quick: `
-      <div class="bg-white rounded-2xl border border-slate-200 ${padCls} shadow-xs space-y-3">
-        <h4 class="text-sm font-extrabold text-slate-900">Akses Cepat</h4>
-        <div class="flex flex-wrap gap-2">
-          ${isAdmin ? `
-            <button onclick="switchTab('jadwal'); openSesiModal();" class="px-3.5 py-2 rounded-xl bg-brand text-white text-xs font-bold">+ Sesi Jadwal</button>
-            <button onclick="openMuridModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">+ Murid Baru</button>
-            <button onclick="openKelompokModal()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">+ Kelompok</button>
-            <button onclick="switchTab('tagihan')" class="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">Tagihan & Nota</button>
-          ` : `
-            <button onclick="switchTab('jadwal')" class="px-3.5 py-2 rounded-xl bg-brand text-white text-xs font-bold">Jadwal Minggu Ini</button>
-            <button onclick="switchTab('fee')" class="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">Lihat Fee Saya</button>
-          `}
-        </div>
-      </div>
-    `
+  const doSync = async () => {
+    _isManualRefreshing = true;
+    try {
+      await refreshData();
+      renderAppShell();
+      showToast('Data berhasil diperbarui!');
+    } catch (e) {
+      showToast(e.message, 'error');
+    } finally {
+      _isManualRefreshing = false;
+    }
   };
 
-  const renderedWidgets = (cfg.widgets || [])
-    .filter(w => w.enabled && widgetBlocks[w.id])
-    .map(w => widgetBlocks[w.id])
-    .join('');
+  const count = safeDraftCount();
+  if (count > 0) {
+    openConfirmModal(
+      'Ada Draft Jadwal Belum Disimpan',
+      `Terdapat ${count} perubahan jadwal yang belum dikirim ke server. Jika disinkronkan sekarang, draft tersebut akan dibuang.`,
+      async () => {
+        safeResetDraft();
+        await doSync();
+      },
+      'Buang Draft & Sinkron'
+    );
+    return;
+  }
+  await doSync();
+}
 
-  return `${bannerHtml}${renderedWidgets}`;
+function logout() {
+  const doLogout = () => {
+    safeResetDraft();
+    localStorage.removeItem(STORAGE_KEY_SESSION);
+    localStorage.removeItem(STORAGE_KEY_CACHE);
+    STATE.user = null;
+    STATE.currentTab = 'dashboard';
+    closeMobileDrawer();
+    renderLoginPage();
+  };
+
+  const count = safeDraftCount();
+  if (count > 0) {
+    openConfirmModal(
+      'Keluar Tanpa Menyimpan Draft?',
+      `Ada ${count} perubahan jadwal di draft yang belum disimpan ke server. Jika keluar sekarang, perubahan tersebut akan hilang.`,
+      doLogout,
+      'Ya, Keluar'
+    );
+    return;
+  }
+  doLogout();
 }
 
 /**
  * =========================================================================
- * 4. PROFIL PENGGUNA & UPLOAD FOTO PROFIL
+ * HALAMAN LOGIN & MODE PUBLIK (?mode=public)
  * =========================================================================
  */
-function openProfileModal() {
+function goToPublicMode() {
+  const url = new URL(window.location.href);
+  url.searchParams.set('mode', 'public');
+  window.location.href = url.toString();
+}
+
+function goToLoginFromPublic() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('mode');
+  window.location.href = url.toString();
+}
+
+function renderLoginPage() {
+  const nama = STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM';
+  const ta = STATE.data?.Setting?.Tahun_Ajaran || 'Sistem Manajemen Bimbel';
+
+  document.getElementById('app').innerHTML = `
+    <div class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-100 via-white to-slate-100">
+      <div class="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200/80 overflow-hidden">
+        <div class="p-7 pb-5 text-center bg-brand text-white relative">
+          <div class="inline-flex p-1.5 rounded-2xl bg-white/95 shadow-md mb-3">
+            ${renderLogoHTML('w-14 h-14', 'rounded-xl')}
+          </div>
+          <h1 class="text-xl font-extrabold tracking-tight">${esc(nama)}</h1>
+          <p class="text-xs opacity-90 mt-0.5">${esc(ta)}</p>
+        </div>
+
+        <form id="form-login" class="p-7 space-y-4">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1.5">Username</label>
+            <div class="relative">
+              <i data-lucide="user" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+              <input name="username" required autocomplete="username" placeholder="Masukkan username"
+                class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm ring-brand" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 mb-1.5">Password</label>
+            <div class="relative">
+              <i data-lucide="lock" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+              <input type="password" id="login-pwd" name="password" required autocomplete="current-password" placeholder="••••••••"
+                class="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm ring-brand" />
+              <button type="button" onclick="toggleLoginPassword()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                <i id="login-pwd-icon" data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <button type="submit" class="w-full py-3 rounded-xl bg-brand hover-brand text-white text-sm font-bold shadow-md transition flex items-center justify-center gap-2 disabled:opacity-60">
+            <i data-lucide="log-in" class="w-4 h-4"></i> Masuk ke Aplikasi
+          </button>
+
+          <div class="pt-3 border-t border-slate-100 text-center">
+            <button type="button" onclick="goToPublicMode()" class="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline">
+              <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i> Lihat Jadwal Publik (Tanpa Login)
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+  lucide.createIcons();
+
+  document.getElementById('form-login').onsubmit = async (e) => {
+    e.preventDefault();
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn?.disabled) return;
+    if (submitBtn) submitBtn.disabled = true;
+
+    const fd = Object.fromEntries(new FormData(e.target).entries());
+    try {
+      const user = await apiPost('login', { username: fd.username.trim(), password: fd.password });
+      STATE.user = user;
+      STATE.currentTab = 'dashboard';
+      localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user }));
+      await refreshData();
+      renderAppShell();
+      showToast(`Selamat datang, ${user.Nama_Tampil}!`);
+    } catch (err) {
+      showToast(err.message, 'error');
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  };
+}
+
+function toggleLoginPassword() {
+  const inp = document.getElementById('login-pwd');
+  const icon = document.getElementById('login-pwd-icon');
+  if (!inp) return;
+  const isPwd = inp.type === 'password';
+  inp.type = isPwd ? 'text' : 'password';
+  if (icon) {
+    icon.setAttribute('data-lucide', isPwd ? 'eye-off' : 'eye');
+    lucide.createIcons();
+  }
+}
+
+function renderPublicSchedulePage() {
+  const nama = STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM';
+  const ta = STATE.data?.Setting?.Tahun_Ajaran || '';
+  const weeks = getAvailableWeeks();
+  if (!weeks.some(w => w.key === STATE.filters.weekKey)) {
+    STATE.filters.weekKey = getCurrentWeekObj().key;
+  }
+  const curW = weeks.find(w => w.key === STATE.filters.weekKey) || getCurrentWeekObj();
+  const programs = Array.from(new Set((STATE.data?.Jadwal_Sesi || []).map(s => s.Kategori).filter(Boolean))).sort();
+
+  const filteredSessions = (STATE.data?.Jadwal_Sesi || []).filter(s => {
+    const inWeek = s.Tanggal >= curW.startDate && s.Tanggal <= curW.endDate;
+    const matchPgj = !STATE.filters.pengajar || s.ID_Pengajar === STATE.filters.pengajar;
+    const matchKat = !STATE.filters.kategori || s.Kategori === STATE.filters.kategori;
+    return inWeek && matchPgj && matchKat;
+  });
+
+  const pgjList = STATE.data?.Pengajar || [];
+
+  document.getElementById('app').innerHTML = `
+    <div class="min-h-screen bg-slate-50 pb-10">
+      <header class="bg-white border-b border-slate-200 sticky top-0 z-20 shadow-xs">
+        <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            ${renderLogoHTML('w-10 h-10', 'rounded-xl')}
+            <div class="min-w-0">
+              <h1 class="text-sm sm:text-base font-extrabold text-slate-900 truncate">${esc(nama)}</h1>
+              <p class="text-[11px] text-slate-500 truncate">Jadwal Belajar Publik ${ta ? `• ${esc(ta)}` : ''}</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button onclick="reloadPublicSchedule()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Muat Ulang</span>
+            </button>
+            <button onclick="goToLoginFromPublic()" class="px-3.5 py-2 rounded-xl bg-brand hover-brand text-white text-xs font-bold flex items-center gap-1.5">
+              <i data-lucide="log-in" class="w-3.5 h-3.5"></i> Login
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="max-w-7xl mx-auto px-4 pt-5 space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm shadow-xs">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">Minggu</label>
+            <select onchange="STATE.filters.weekKey = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
+              ${weeks.map(w => `<option value="${w.key}" ${w.key === curW.key ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">Filter Program</label>
+            <select onchange="STATE.filters.kategori = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
+              <option value="">Semua Program</option>
+              ${programs.map(k => `<option value="${esc(k)}" ${STATE.filters.kategori === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">Filter Pengajar</label>
+            <select onchange="STATE.filters.pengajar = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
+              <option value="">Semua Pengajar</option>
+              ${pgjList.map(p => `<option value="${esc(p.ID_Pengajar)}" ${STATE.filters.pengajar === p.ID_Pengajar ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        ${pgjList.length > 0 ? `
+          <div class="flex flex-wrap items-center gap-1.5 px-1">
+            <span class="text-[11px] font-bold text-slate-500 mr-1">Warna Pengajar:</span>
+            ${pgjList.map(p => {
+              const bg = p.Warna_Hex || '#cbd5e1';
+              return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-black/10" style="background:${esc(bg)}; color:${getContrastColor(bg)};">${esc(p.Nama)}</span>`;
+            }).join('')}
+          </div>
+        ` : ''}
+
+        <!-- Mobile Day View -->
+        <div class="md:hidden">
+          ${typeof buildMobileScheduleCardsHTML === 'function'
+            ? buildMobileScheduleCardsHTML(curW, filteredSessions, { readOnly: true })
+            : ''}
+        </div>
+
+        <!-- Desktop Table View -->
+        <div class="hidden md:block bg-white rounded-2xl border border-slate-200 p-4 overflow-x-auto shadow-xs">
+          ${typeof buildScheduleTableHTML === 'function'
+            ? buildScheduleTableHTML(curW, filteredSessions, { readOnly: true, forExport: false })
+            : ''}
+        </div>
+      </main>
+    </div>
+  `;
+  lucide.createIcons();
+}
+
+async function reloadPublicSchedule() {
+  try {
+    STATE.data = await apiGetPublic();
+    applyTheme(STATE.data?.Setting?.Theme_Color || '#1d4ed8');
+    updateDocumentTitle();
+    renderPublicSchedulePage();
+    showToast('Jadwal publik diperbarui!');
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
+}
+
+/**
+ * =========================================================================
+ * SHELL NAVIGASI (SIDEBAR DESKTOP + TOPBAR + BOTTOM NAV & DRAWER MOBILE)
+ * =========================================================================
+ */
+function renderAppShell() {
+  if (!STATE.user) {
+    renderLoginPage();
+    return;
+  }
+  const allowed = getAllowedTabsForUser();
+  if (!allowed.includes(STATE.currentTab)) STATE.currentTab = 'dashboard';
+
+  const namaBimbel = STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM';
+  const tahunAjaran = STATE.data?.Setting?.Tahun_Ajaran || '';
+  const isAdmin = STATE.user.Role === 'Admin';
+  const draftCount = safeDraftCount();
+
+  const bottomTabs = isAdmin
+    ? ['dashboard', 'jadwal', 'absensi', 'tagihan']
+    : ['dashboard', 'jadwal', 'absensi', 'rekap', 'fee'];
+
+  document.getElementById('app').innerHTML = `
+    <div class="min-h-screen flex bg-slate-50">
+      <!-- Sidebar Desktop -->
+      <aside class="hidden md:flex md:flex-col md:w-64 md:fixed md:inset-y-0 bg-white border-r border-slate-200 z-30">
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center gap-3">
+          ${renderLogoHTML('w-10 h-10', 'rounded-xl')}
+          <div class="min-w-0">
+            <h1 class="text-sm font-extrabold text-slate-900 truncate">${esc(namaBimbel)}</h1>
+            <p class="text-[11px] text-slate-500 truncate">${esc(tahunAjaran || STATE.user.Role)}</p>
+          </div>
+        </div>
+
+        <nav id="desktop-nav" class="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+          ${allowed.map(tab => {
+            const meta = TAB_META[tab];
+            const active = STATE.currentTab === tab;
+            return `
+              <button data-nav-tab="${tab}" onclick="switchTab('${tab}')"
+                class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${active ? 'bg-brand text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}">
+                <span class="flex items-center gap-2.5 min-w-0">
+                  <i data-lucide="${meta.icon}" class="w-4 h-4 shrink-0"></i>
+                  <span class="truncate">${esc(meta.label)}</span>
+                </span>
+                ${tab === 'jadwal' && draftCount > 0 ? `<span data-draft-badge class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-amber-950">${draftCount}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </nav>
+
+        <div class="p-3 border-t border-slate-100 space-y-2">
+          <button onclick="openMyProfileModal()" class="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-100 transition text-left">
+            ${renderAvatarHTML(STATE.user, 'w-9 h-9', 'text-xs')}
+            <div class="min-w-0 flex-1">
+              <p class="text-xs font-bold text-slate-900 truncate">${esc(STATE.user.Nama_Tampil)}</p>
+              <p class="text-[11px] text-slate-500 truncate">${esc(STATE.user.Role)} • Profil</p>
+            </div>
+            <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 shrink-0"></i>
+          </button>
+          <button onclick="logout()" class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-200 text-rose-600 hover:bg-rose-50 text-xs font-bold transition">
+            <i data-lucide="log-out" class="w-3.5 h-3.5"></i> Keluar
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Column -->
+      <div class="flex-1 flex flex-col min-w-0 md:pl-64">
+        <!-- Sticky Topbar -->
+        <header class="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="md:hidden">${renderLogoHTML('w-8 h-8', 'rounded-lg')}</div>
+            <div class="min-w-0">
+              <h2 id="topbar-title" class="text-sm sm:text-base font-extrabold text-slate-900 truncate">${esc(TAB_META[STATE.currentTab]?.label || 'Dashboard')}</h2>
+              <div class="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-300"></span>
+                <span id="sync-label">Siap</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <div id="topbar-draft-wrap">
+              ${draftCount > 0 ? `
+                <button onclick="switchTab('jadwal')" class="px-2.5 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-center gap-1">
+                  <i data-lucide="save" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Draft</span> (${draftCount})
+                </button>
+              ` : ''}
+            </div>
+            <button onclick="handleManualRefresh()" title="Sinkronkan Data"
+              class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              <span class="hidden sm:inline">Sinkron</span>
+            </button>
+            <button onclick="openMyProfileModal()" class="md:hidden shrink-0" title="Profil Saya">
+              ${renderAvatarHTML(STATE.user, 'w-8 h-8', 'text-[11px]')}
+            </button>
+          </div>
+        </header>
+
+        <!-- Content Area -->
+        <main id="tab-content" class="flex-1 p-4 sm:p-6 pb-24 md:pb-8 max-w-[1440px] w-full mx-auto space-y-5"></main>
+      </div>
+
+      <!-- Mobile Bottom Navigation -->
+      <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 px-1 py-1.5 flex items-center justify-around shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+        ${bottomTabs.map(tab => {
+          const meta = TAB_META[tab];
+          const active = STATE.currentTab === tab;
+          return `
+            <button data-bottom-tab="${tab}" onclick="switchTab('${tab}')" class="relative flex flex-col items-center justify-center flex-1 py-1 rounded-xl text-[10px] font-bold transition ${active ? 'text-brand' : 'text-slate-500'}">
+              <i data-lucide="${meta.icon}" class="w-5 h-5 mb-0.5"></i>
+              <span class="truncate">${esc(meta.short)}</span>
+              ${tab === 'jadwal' && draftCount > 0 ? `<span data-mobile-draft-dot class="absolute top-0.5 right-1/4 w-2 h-2 rounded-full bg-amber-500"></span>` : ''}
+            </button>
+          `;
+        }).join('')}
+        ${isAdmin ? `
+          <button data-bottom-more onclick="openMobileDrawer()" class="flex flex-col items-center justify-center flex-1 py-1 rounded-xl text-[10px] font-bold ${DRAWER_ADMIN_TABS.includes(STATE.currentTab) ? 'text-brand' : 'text-slate-500'}">
+            <i data-lucide="menu" class="w-5 h-5 mb-0.5"></i>
+            <span>Lainnya</span>
+          </button>
+        ` : ''}
+      </nav>
+    </div>
+  `;
+
+  updateSyncStatusUI();
+  renderCurrentTab();
+}
+
+function updateNavActiveAndDraftUI() {
+  const curTab = STATE.currentTab;
+  const draftCount = safeDraftCount();
+
+  // 1. Sidebar Desktop: kelas aktif + badge draft
+  document.querySelectorAll('#desktop-nav [data-nav-tab]').forEach(btn => {
+    const tab = btn.getAttribute('data-nav-tab');
+    const isActive = tab === curTab;
+    btn.className = `w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
+      isActive ? 'bg-brand text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+    }`;
+
+    if (tab === 'jadwal') {
+      const oldBadge = btn.querySelector('[data-draft-badge]');
+      if (draftCount > 0) {
+        if (oldBadge) oldBadge.textContent = draftCount;
+        else btn.insertAdjacentHTML('beforeend', `<span data-draft-badge class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-amber-950">${draftCount}</span>`);
+      } else if (oldBadge) {
+        oldBadge.remove();
+      }
+    }
+  });
+
+  // 2. Topbar Draft Pill
+  const topDraftWrap = document.getElementById('topbar-draft-wrap');
+  if (topDraftWrap) {
+    topDraftWrap.innerHTML = draftCount > 0 ? `
+      <button onclick="switchTab('jadwal')" class="px-2.5 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-center gap-1">
+        <i data-lucide="save" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Draft</span> (${draftCount})
+      </button>
+    ` : '';
+  }
+
+  // 3. Mobile Bottom Nav: kelas aktif + titik draft + highlight "Lainnya"
+  document.querySelectorAll('[data-bottom-tab]').forEach(btn => {
+    const tab = btn.getAttribute('data-bottom-tab');
+    const isActive = tab === curTab;
+    btn.className = `relative flex flex-col items-center justify-center flex-1 py-1 rounded-xl text-[10px] font-bold transition ${
+      isActive ? 'text-brand' : 'text-slate-500'
+    }`;
+
+    if (tab === 'jadwal') {
+      const oldDot = btn.querySelector('[data-mobile-draft-dot]');
+      if (draftCount > 0 && !oldDot) {
+        btn.insertAdjacentHTML('beforeend', `<span data-mobile-draft-dot class="absolute top-0.5 right-1/4 w-2 h-2 rounded-full bg-amber-500"></span>`);
+      } else if (draftCount === 0 && oldDot) {
+        oldDot.remove();
+      }
+    }
+  });
+
+  const moreBtn = document.querySelector('[data-bottom-more]');
+  if (moreBtn) {
+    moreBtn.className = `flex flex-col items-center justify-center flex-1 py-1 rounded-xl text-[10px] font-bold ${
+      DRAWER_ADMIN_TABS.includes(curTab) ? 'text-brand' : 'text-slate-500'
+    }`;
+  }
+}
+
+function switchTab(tab) {
+  const allowed = getAllowedTabsForUser();
+  if (!allowed.includes(tab)) {
+    return showToast('Menu ini hanya dapat diakses oleh Admin.', 'warning');
+  }
+  STATE.currentTab = tab;
+  closeMobileDrawer();
+
+  // Jika shell sudah terpasang, cukup ganti isi tab & status aktif tanpa flicker
+  if (document.getElementById('tab-content')) {
+    renderCurrentTab();
+  } else {
+    renderAppShell();
+  }
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+function renderCurrentTab() {
+  const container = document.getElementById('tab-content');
+  if (!container) return;
+
+  const titleEl = document.getElementById('topbar-title');
+  if (titleEl) titleEl.textContent = TAB_META[STATE.currentTab]?.label || 'Dashboard';
+
+  // Sinkronkan status aktif & jumlah badge draft di sidebar, topbar, dan bottom nav
+  updateNavActiveAndDraftUI();
+
+  const isAdmin = STATE.user?.Role === 'Admin';
+  let html = '';
+
+  switch (STATE.currentTab) {
+    case 'dashboard':
+      html = renderDashboardHTML();
+      break;
+    case 'jadwal':
+      html = typeof renderJadwalHTML === 'function' ? renderJadwalHTML() : '';
+      break;
+    case 'absensi':
+      html = typeof renderAbsensiHTML === 'function' ? renderAbsensiHTML() : '';
+      break;
+    case 'rekap':
+      html = typeof renderRekapHTML === 'function' ? renderRekapHTML() : '';
+      break;
+    case 'tagihan':
+      html = isAdmin && typeof renderTagihanHTML === 'function' ? renderTagihanHTML() : '';
+      break;
+    case 'fee':
+      html = typeof renderFeeHTML === 'function' ? renderFeeHTML() : '';
+      break;
+    case 'murid':
+      html = isAdmin && typeof renderMuridHTML === 'function' ? renderMuridHTML() : '';
+      break;
+    case 'kelompok':
+      html = isAdmin && typeof renderKelompokHTML === 'function' ? renderKelompokHTML() : '';
+      break;
+    case 'master':
+      html = isAdmin && typeof renderMasterHTML === 'function' ? renderMasterHTML() : '';
+      break;
+    case 'pengaturan':
+      html = isAdmin && typeof renderPengaturanHTML === 'function' ? renderPengaturanHTML() : '';
+      break;
+    default:
+      html = renderDashboardHTML();
+  }
+
+  container.innerHTML = html;
+  lucide.createIcons();
+}
+
+function openMobileDrawer() {
+  const root = document.getElementById('mobile-drawer-root');
+  if (!root) return;
+  root.innerHTML = `
+    <div onclick="event.stopPropagation()" class="bg-white rounded-t-3xl w-full p-5 pb-7 shadow-2xl border-t border-slate-200 animate-[fadeIn_0.15s_ease] space-y-4">
+      <div class="w-10 h-1 bg-slate-300 rounded-full mx-auto"></div>
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2.5 min-w-0">
+          ${renderAvatarHTML(STATE.user, 'w-10 h-10', 'text-xs')}
+          <div class="min-w-0">
+            <p class="text-sm font-bold text-slate-900 truncate">${esc(STATE.user.Nama_Tampil)}</p>
+            <p class="text-xs text-slate-500">${esc(STATE.user.Role)}</p>
+          </div>
+        </div>
+        <button onclick="closeMobileDrawer()" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2.5">
+        ${DRAWER_ADMIN_TABS.map(tab => {
+          const meta = TAB_META[tab];
+          const active = STATE.currentTab === tab;
+          return `
+            <button onclick="switchTab('${tab}')" class="p-3 rounded-2xl border flex flex-col items-center gap-1.5 text-center transition ${active ? 'bg-brand-soft border-brand text-brand' : 'bg-slate-50 border-slate-200 text-slate-700'}">
+              <i data-lucide="${meta.icon}" class="w-5 h-5"></i>
+              <span class="text-[11px] font-bold leading-tight">${esc(meta.short)}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="flex gap-2 pt-2 border-t border-slate-100">
+        <button onclick="closeMobileDrawer(); openMyProfileModal();" class="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5">
+          <i data-lucide="user-cog" class="w-4 h-4"></i> Profil Saya
+        </button>
+        <button onclick="logout()" class="flex-1 py-2.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5">
+          <i data-lucide="log-out" class="w-4 h-4"></i> Keluar
+        </button>
+      </div>
+    </div>
+  `;
+  root.classList.remove('hidden');
+  root.classList.add('flex');
+  root.onclick = closeMobileDrawer;
+  lucide.createIcons();
+}
+
+function closeMobileDrawer() {
+  const root = document.getElementById('mobile-drawer-root');
+  if (!root) return;
+  root.classList.add('hidden');
+  root.classList.remove('flex');
+  root.innerHTML = '';
+}
+
+/**
+ * =========================================================================
+ * PROFIL SAYA & UPLOAD/HAPUS AVATAR GOOGLE DRIVE
+ * =========================================================================
+ */
+function openMyProfileModal() {
   const u = STATE.user;
   if (!u) return;
+  const linkedPgj = u.ID_Pengajar
+    ? (STATE.data?.Pengajar || []).find(p => p.ID_Pengajar === u.ID_Pengajar)
+    : null;
+
   openModal(`
-    <div class="p-6 space-y-4">
+    <div class="p-6 space-y-4 overflow-y-auto">
       <div class="flex items-center justify-between">
-        <h3 class="text-lg font-extrabold text-slate-900">Profil Saya</h3>
-        <button onclick="closeModal()" class="text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+        <h3 class="text-lg font-bold text-slate-900">Profil Saya</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
-      <div class="flex items-center gap-4 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+
+      <div class="flex items-center gap-4 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
         ${renderAvatarHTML(u, 'w-16 h-16', 'text-lg')}
-        <div class="space-y-1.5 min-w-0">
-          <p class="text-sm font-extrabold text-slate-900 truncate">${esc(u.Nama_Tampil)}</p>
-          <p class="text-xs text-slate-500">@${esc(u.Username)} • ${esc(u.Role)}</p>
+        <div class="space-y-2">
+          <div>
+            <p class="text-sm font-bold text-slate-900">${esc(u.Nama_Tampil)}</p>
+            <p class="text-xs text-slate-500">@${esc(u.Username)} • ${esc(u.Role)}${linkedPgj ? ` (${esc(linkedPgj.Nama)})` : ''}</p>
+          </div>
           <div class="flex flex-wrap gap-2">
-            <label class="px-3 py-1 rounded-lg bg-brand text-white text-xs font-bold cursor-pointer">
+            <label class="px-3 py-1.5 rounded-lg bg-brand text-white text-xs font-bold cursor-pointer">
               <input type="file" accept="image/*" class="hidden" onchange="handleAvatarUpload(this.files[0], '${esc(u.ID_User)}', 'profile')" />
               Ganti Foto
             </label>
-            ${(u.Foto_DataURL || u.Foto_URL || u.Foto_File_ID) ? `<button type="button" onclick="handleAvatarDelete('${esc(u.ID_User)}', 'profile')" class="px-3 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">Hapus</button>` : ''}
+            ${(u.Foto_URL || u.Foto_File_ID) ? `<button type="button" onclick="handleAvatarDelete('${esc(u.ID_User)}', 'profile')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">Hapus Foto</button>` : ''}
           </div>
         </div>
       </div>
-      <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
-        <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Tutup</button>
-        <button onclick="closeModal(); handleLogout();" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">Keluar</button>
-      </div>
+
+      <form id="form-my-profile" class="space-y-3 text-sm">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Nama Tampil</label>
+          <input name="Nama_Tampil" value="${esc(u.Nama_Tampil)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Password Baru <span class="font-normal text-slate-400">(kosongkan jika tidak diubah)</span></label>
+          <input type="password" name="Password" placeholder="••••••" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Tutup</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-brand hover-brand text-white text-xs font-bold disabled:opacity-60">Simpan Profil</button>
+        </div>
+      </form>
     </div>
   `, 'max-w-md');
+
+  document.getElementById('form-my-profile').onsubmit = async (e) => {
+    e.preventDefault();
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn?.disabled) return;
+    if (submitBtn) submitBtn.disabled = true;
+
+    const fd = Object.fromEntries(new FormData(e.target).entries());
+    const payload = { ID_User: u.ID_User, Nama_Tampil: fd.Nama_Tampil.trim() };
+    if (fd.Password) payload.Password = fd.Password;
+
+    try {
+      await apiPost('upsertRow', { sheet: 'Users', data: payload, actor: STATE.user.Nama_Tampil });
+      STATE.user = { ...STATE.user, Nama_Tampil: payload.Nama_Tampil };
+      localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user: STATE.user }));
+      await refreshData({ silent: true });
+      closeModal();
+      renderAppShell();
+      showToast('Profil berhasil diperbarui!');
+    } catch (err) {
+      showToast(err.message, 'error');
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  };
 }
 
-async function handleAvatarUpload(file, userId, source = 'profile') {
+async function handleAvatarUpload(file, idUser, source = 'profile') {
   if (!file) return;
+  if (file.type && !file.type.startsWith('image/')) {
+    return showToast('File harus berupa gambar (JPG, PNG, atau WebP).', 'warning');
+  }
   try {
-    showLoading(true, 'Memperkecil & mengunggah foto...');
-    const comp = await compressImageFile(file, { maxSize: 280, quality: 0.82, keepPng: false, maxBase64Chars: 36000 });
-    const targetUser = (STATE.data?.Users || []).find(u => u.ID_User === userId) || STATE.user;
-    const res = await apiPost('uploadAsset', {
-      type: 'user',
-      targetId: userId,
+    showLoading(true, 'Mengompres & mengunggah foto...');
+    const comp = await compressImageFile(file, { maxSize: 360, quality: 0.8 });
+    const targetUser = (STATE.data?.Users || []).find(u => u.ID_User === idUser)
+      || (STATE.user?.ID_User === idUser ? STATE.user : null);
+
+    await apiPost('uploadAsset', {
+      type: 'avatar',
+      targetId: idUser,
       base64Data: comp.base64Data,
       mimeType: comp.mimeType,
       fileName: comp.fileName,
@@ -629,20 +923,11 @@ async function handleAvatarUpload(file, userId, source = 'profile') {
       actor: STATE.user.Nama_Tampil
     }, { silent: true });
 
-    const patch = { Foto_File_ID: res.fileId, Foto_URL: res.url, Foto_DataURL: res.dataUrl };
-    if (STATE.user && STATE.user.ID_User === userId) {
-      STATE.user = { ...STATE.user, ...patch };
-      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(STATE.user));
-    }
-    if (Array.isArray(STATE.data?.Users)) {
-      const idx = STATE.data.Users.findIndex(u => u.ID_User === userId);
-      if (idx >= 0) STATE.data.Users[idx] = { ...STATE.data.Users[idx], ...patch };
-      saveDataCache();
-    }
+    await refreshData({ silent: true });
     renderAppShell();
-    if (source === 'profile') openProfileModal();
-    else if (typeof openUserModal === 'function') openUserModal(userId);
-    showToast(`Foto diunggah (${comp.sizeKB} KB)!`);
+    if (source === 'user' && typeof openUserModal === 'function') openUserModal(idUser);
+    else openMyProfileModal();
+    showToast('Foto profil berhasil diunggah!');
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -650,29 +935,20 @@ async function handleAvatarUpload(file, userId, source = 'profile') {
   }
 }
 
-async function handleAvatarDelete(userId, source = 'profile') {
+async function handleAvatarDelete(idUser, source = 'profile') {
+  const targetUser = (STATE.data?.Users || []).find(u => u.ID_User === idUser)
+    || (STATE.user?.ID_User === idUser ? STATE.user : null);
   try {
-    const targetUser = (STATE.data?.Users || []).find(u => u.ID_User === userId) || STATE.user;
     await apiPost('deleteAsset', {
-      type: 'user',
-      targetId: userId,
+      type: 'avatar',
+      targetId: idUser,
       fileId: targetUser?.Foto_File_ID || '',
       actor: STATE.user.Nama_Tampil
-    }, { loadingText: 'Menghapus foto...' });
-
-    const patch = { Foto_File_ID: '', Foto_URL: '', Foto_DataURL: '' };
-    if (STATE.user && STATE.user.ID_User === userId) {
-      STATE.user = { ...STATE.user, ...patch };
-      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(STATE.user));
-    }
-    if (Array.isArray(STATE.data?.Users)) {
-      const idx = STATE.data.Users.findIndex(u => u.ID_User === userId);
-      if (idx >= 0) STATE.data.Users[idx] = { ...STATE.data.Users[idx], ...patch };
-      saveDataCache();
-    }
+    });
+    await refreshData({ silent: true });
     renderAppShell();
-    if (source === 'profile') openProfileModal();
-    else if (typeof openUserModal === 'function') openUserModal(userId);
+    if (source === 'user' && typeof openUserModal === 'function') openUserModal(idUser);
+    else openMyProfileModal();
     showToast('Foto profil dihapus.');
   } catch (err) {
     showToast(err.message, 'error');
@@ -681,161 +957,359 @@ async function handleAvatarDelete(userId, source = 'profile') {
 
 /**
  * =========================================================================
- * 5. HALAMAN JADWAL PUBLIK (READ-ONLY + FILTER KELAS)
+ * DASHBOARD UTAMA (MENGIKUTI Dashboard_Config & MULTI-KELOMPOK)
  * =========================================================================
  */
-function renderPublicSchedulePage() {
-  const app = document.getElementById('app');
-  const nama = STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM';
-  const ta = STATE.data?.Setting?.Tahun_Ajaran || '';
-  const { weeks, curW, filtered, classOptions } = getFilteredWeekSessions();
+function renderDashboardHTML() {
+  const isAdmin = STATE.user.Role === 'Admin';
+  const cfg = getDashboardConfig();
+  const todayYmd = toYMD(new Date());
+  const curMonth = todayYmd.slice(0, 7);
+  const curW = getCurrentWeekObj();
+
+  const rad = cfg.cardRadius === 'sharp' ? 'rounded-xl' : 'rounded-2xl';
+  const pad = cfg.density === 'compact' ? 'p-3.5' : 'p-5';
+
+  const sessions = STATE.data?.Jadwal_Sesi || [];
+  const murids = STATE.data?.Murid || [];
+  const activeMurids = murids.filter(m => m.Status === 'Aktif');
+  const kelompoks = getKelompokList();
+  const activeKelompoks = kelompoks.filter(k => k.Status !== 'Nonaktif');
   const pgjList = STATE.data?.Pengajar || [];
-  const programNames = Array.from(new Set([
-    ...getProgramNames(),
-    ...(STATE.data?.Jadwal_Sesi || []).map(s => s.Kategori).filter(Boolean)
-  ]));
 
-  const loginUrl = new URL(window.location.href);
-  loginUrl.searchParams.delete('mode');
+  const weekSessions = sessions.filter(s => s.Tanggal >= curW.startDate && s.Tanggal <= curW.endDate && s.Status_Sesi !== 'Kosong / Libur');
+  const weekDone = weekSessions.filter(s => s.Status_Sesi === 'Selesai').length;
+  const weekPct = weekSessions.length > 0 ? Math.round((weekDone / weekSessions.length) * 100) : 0;
 
-  app.innerHTML = `
-    <div class="min-h-screen bg-slate-50 flex flex-col">
-      <header class="bg-white border-b border-slate-200 px-4 sm:px-6 py-3 sticky top-0 z-20">
-        <div class="max-w-7xl mx-auto flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            ${renderLogoHTML('w-10 h-10', 'rounded-xl')}
-            <div class="min-w-0">
-              <h1 class="text-sm sm:text-base font-extrabold text-slate-900 truncate">${esc(nama)}</h1>
-              <p class="text-[11px] font-semibold text-slate-500 truncate">Jadwal KBM Publik ${ta ? `• ${esc(ta)}` : ''}</p>
-            </div>
-          </div>
-          <a href="${esc(loginUrl.toString())}" class="px-3.5 py-2 rounded-xl bg-brand text-white text-xs font-bold shrink-0">
-            Login Admin/Pengajar
-          </a>
-        </div>
-      </header>
+  const todaySessions = sessions
+    .filter(s => s.Tanggal === todayYmd)
+    .sort((a, b) => (a.Jam_Mulai || '').localeCompare(b.Jam_Mulai || ''));
+  const todayActiveCount = todaySessions.filter(s => s.Status_Sesi !== 'Kosong / Libur').length;
 
-      <main class="max-w-7xl w-full mx-auto p-3 sm:p-5 space-y-4">
-        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-            <select onchange="STATE.filters.weekKey=this.value; renderPublicSchedulePage()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold ring-brand">
-              ${weeks.map(w => `<option value="${w.key}" ${w.key === curW.key ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}
-            </select>
-            <select onchange="STATE.filters.kategori=this.value; renderPublicSchedulePage()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
-              <option value="">Semua Program</option>
-              ${programNames.map(k => `<option value="${esc(k)}" ${STATE.filters.kategori === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
-            </select>
-            <select onchange="STATE.filters.kelas=this.value; renderPublicSchedulePage()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
-              <option value="">Semua Kelas / Kelompok</option>
-              ${classOptions.map(c => `<option value="${esc(c)}" ${STATE.filters.kelas === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-            </select>
-            <select onchange="STATE.filters.pengajar=this.value; renderPublicSchedulePage()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
-              <option value="">Semua Pengajar</option>
-              ${pgjList.map(p => `<option value="${esc(p.ID_Pengajar)}" ${STATE.filters.pengajar === p.ID_Pengajar ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-            <p class="text-[11px] font-semibold text-slate-500">Pilih <b>Kelas / Kelompok</b> di atas agar jadwal kelas Anda langsung tersaring.</p>
-            <div class="flex gap-1.5">
-              <button onclick="exportSchedulePNG()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold">PNG</button>
-              <button onclick="exportSchedulePDF()" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold">PDF</button>
-              <button onclick="copyScheduleWA()" class="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">Salin WA</button>
-            </div>
-          </div>
-        </div>
+  const bills = isAdmin ? calculateStudentBills(curMonth) : [];
+  const totalPiutang = bills.reduce((s, b) => s + b.sisa, 0);
+  const totalMasuk = bills.reduce((s, b) => s + b.dibayar, 0);
+  const belumLunasCount = bills.filter(b => b.status !== 'Lunas').length;
 
-        <div class="md:hidden">
-          ${buildMobileScheduleCardsHTML(curW, filtered, { readOnly: true })}
+  const feeData = getTeacherFeeData(curMonth, isAdmin ? '' : (STATE.user.ID_Pengajar || '__NONE__'));
+  const totalFeeBulan = feeData.reduce((s, f) => s + f.totalFee, 0);
+  const totalSesiBulan = feeData.reduce((s, f) => s + f.totalPertemuan, 0);
+
+  // Banner Header
+  let bannerHtml = '';
+  if (cfg.showBanner) {
+    const styleCls = cfg.bannerStyle === 'solid'
+      ? 'bg-brand text-white'
+      : cfg.bannerStyle === 'minimal'
+        ? 'bg-white border border-slate-200 text-slate-900'
+        : 'bg-gradient-to-r from-[var(--brand)] to-[var(--brand-dark)] text-white';
+    bannerHtml = `
+      <div class="${rad} ${pad} ${styleCls} shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <div class="space-y-1 min-w-0">
+          <p class="text-[11px] font-bold uppercase tracking-wider ${cfg.bannerStyle === 'minimal' ? 'text-brand' : 'opacity-85'}">
+            ${getWibGreeting()}, ${esc(STATE.user.Nama_Tampil)} • ${formatFullDate(todayYmd)}
+          </p>
+          <h3 class="text-lg sm:text-xl font-extrabold leading-tight">${esc(cfg.bannerTitle)}</h3>
+          <p class="text-xs sm:text-sm ${cfg.bannerStyle === 'minimal' ? 'text-slate-500' : 'opacity-90'}">${esc(cfg.bannerSubtitle)}</p>
         </div>
-        <div class="hidden md:block space-y-4">
-          ${buildScheduleTablesByProgramHTML(curW, filtered, { readOnly: true, forExport: false })}
-        </div>
-      </main>
+        <button onclick="switchTab('jadwal')" class="px-4 py-2.5 rounded-xl text-xs font-bold shrink-0 ${cfg.bannerStyle === 'minimal' ? 'bg-brand text-white' : 'bg-white text-slate-900'} shadow-xs flex items-center gap-1.5">
+          <i data-lucide="calendar-days" class="w-4 h-4"></i> Buka Jadwal
+        </button>
+      </div>
+    `;
+  }
+
+  // Peringatan khusus Pengajar belum tertaut
+  const unlinkWarn = (!isAdmin && !STATE.user.ID_Pengajar) ? `
+    <div class="${rad} p-4 bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm flex items-start gap-2.5">
+      <i data-lucide="alert-triangle" class="w-5 h-5 text-amber-600 shrink-0 mt-0.5"></i>
+      <div>
+        <strong>Akun Belum Ditautkan ke Data Pengajar.</strong>
+        <p class="text-xs mt-0.5">Hubungi Admin agar akun <b>@${esc(STATE.user.Username)}</b> ditautkan ke nama pengajar Anda supaya jadwal dan fee muncul otomatis.</p>
+      </div>
     </div>
-  `;
-  refreshIcons(app);
-}
+  ` : '';
 
-/**
- * =========================================================================
- * 6. BOOTSTRAP APLIKASI
- * =========================================================================
- */
-async function bootstrapApp() {
-  const today = new Date();
-  STATE.filters.weekKey = getCurrentWeekObj().key;
-  STATE.filters.absenWeekKey = getCurrentWeekObj().key;
-  STATE.filters.bulan = toYMD(today).slice(0, 7);
-  STATE.filters.mobileScheduleDay = getHariName(today);
-
-  const params = new URLSearchParams(window.location.search);
-  STATE.isPublicMode = params.get('mode') === 'public';
-
-  if (STATE.isPublicMode) {
-    try {
-      const pub = await apiPost('getPublicData', {}, { loadingText: 'Memuat jadwal publik...' });
-      STATE.data = pub;
-      applyTheme(pub?.Setting?.Theme_Color);
-      applyFavicon();
-      renderPublicSchedulePage();
-    } catch (err) {
-      document.getElementById('app').innerHTML = `
-        <div class="min-h-screen flex items-center justify-center p-6 text-center">
-          <div class="max-w-md bg-white p-6 rounded-2xl border border-rose-200 space-y-2">
-            <p class="font-extrabold text-rose-600">Gagal memuat jadwal publik</p>
-            <p class="text-xs text-slate-600">${esc(err.message)}</p>
+  const widgetRenderers = {
+    kpi_cards: () => {
+      if (isAdmin) {
+        return `
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
+              <div class="flex items-center justify-between text-slate-500 mb-2">
+                <span class="text-xs font-semibold">Sesi Minggu Ini</span>
+                <i data-lucide="calendar-days" class="w-4 h-4 text-brand"></i>
+              </div>
+              <p class="text-2xl font-extrabold text-slate-900">${weekDone}<span class="text-sm font-semibold text-slate-400">/${weekSessions.length}</span></p>
+              <p class="text-[11px] text-slate-500 mt-1">${weekPct}% sudah diabsen</p>
+            </div>
+            <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
+              <div class="flex items-center justify-between text-slate-500 mb-2">
+                <span class="text-xs font-semibold">Murid & Kelompok</span>
+                <i data-lucide="users" class="w-4 h-4 text-emerald-600"></i>
+              </div>
+              <p class="text-2xl font-extrabold text-slate-900">${activeMurids.length}</p>
+              <p class="text-[11px] text-slate-500 mt-1">${activeKelompoks.length} kelompok belajar aktif</p>
+            </div>
+            <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
+              <div class="flex items-center justify-between text-slate-500 mb-2">
+                <span class="text-xs font-semibold">Sisa Tagihan ${esc(formatBulanSaja(curMonth))}</span>
+                <i data-lucide="receipt" class="w-4 h-4 text-amber-600"></i>
+              </div>
+              <p class="text-xl sm:text-2xl font-extrabold text-amber-700 truncate">${formatRp(totalPiutang)}</p>
+              <p class="text-[11px] text-slate-500 mt-1">Masuk: ${formatRp(totalMasuk)} (${belumLunasCount} belum lunas)</p>
+            </div>
+            <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
+              <div class="flex items-center justify-between text-slate-500 mb-2">
+                <span class="text-xs font-semibold">Fee Tentor ${esc(formatBulanSaja(curMonth))}</span>
+                <i data-lucide="wallet" class="w-4 h-4 text-indigo-600"></i>
+              </div>
+              <p class="text-xl sm:text-2xl font-extrabold text-slate-900 truncate">${formatRp(totalFeeBulan)}</p>
+              <p class="text-[11px] text-slate-500 mt-1">${totalSesiBulan} pertemuan selesai</p>
+            </div>
           </div>
-        </div>`;
-    }
-    return;
-  }
+        `;
+      }
+      return `
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
+            <p class="text-xs font-semibold text-slate-500 mb-1">Sesi Minggu Ini</p>
+            <p class="text-2xl font-extrabold text-slate-900">${weekDone}<span class="text-sm font-semibold text-slate-400">/${weekSessions.length}</span></p>
+            <p class="text-[11px] text-slate-500 mt-1">${weekPct}% sudah diabsen</p>
+          </div>
+          <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
+            <p class="text-xs font-semibold text-slate-500 mb-1">Jadwal Hari Ini</p>
+            <p class="text-2xl font-extrabold text-brand">${todayActiveCount}</p>
+            <p class="text-[11px] text-slate-500 mt-1">sesi mengajar aktif</p>
+          </div>
+          <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
+            <p class="text-xs font-semibold text-slate-500 mb-1">Total Mengajar (${esc(formatBulanSaja(curMonth))})</p>
+            <p class="text-2xl font-extrabold text-slate-900">${totalSesiBulan}</p>
+            <p class="text-[11px] text-slate-500 mt-1">pertemuan selesai</p>
+          </div>
+          <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
+            <p class="text-xs font-semibold text-slate-500 mb-1">Estimasi Fee (${esc(formatBulanSaja(curMonth))})</p>
+            <p class="text-xl sm:text-2xl font-extrabold text-emerald-700 truncate">${formatRp(totalFeeBulan)}</p>
+            <p class="text-[11px] text-slate-500 mt-1">akumulasi bulan ini</p>
+          </div>
+        </div>
+      `;
+    },
 
-  // Cek sesi login tersimpan
-  try {
-    const savedUser = localStorage.getItem(STORAGE_KEY_USER);
-    if (savedUser) STATE.user = JSON.parse(savedUser);
-  } catch (e) {
-    STATE.user = null;
-  }
+    quick_actions: () => {
+      if (isAdmin) {
+        return `
+          <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
+            <h4 class="text-sm font-extrabold text-slate-900 mb-3">Aksi Cepat</h4>
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              <button onclick="openSesiModal()" class="p-3 rounded-xl bg-brand-soft border border-brand-soft text-brand text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+                <i data-lucide="calendar-plus" class="w-4 h-4"></i> Tambah Sesi
+              </button>
+              <button onclick="switchTab('absensi')" class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+                <i data-lucide="clipboard-check" class="w-4 h-4"></i> Isi Absensi
+              </button>
+              <button onclick="openMuridModal()" class="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+                <i data-lucide="user-plus" class="w-4 h-4"></i> Tambah Murid
+              </button>
+              <button onclick="openKelompokModal()" class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+                <i data-lucide="layers" class="w-4 h-4"></i> Buat Kelompok
+              </button>
+              <button onclick="switchTab('tagihan')" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+                <i data-lucide="receipt" class="w-4 h-4"></i> Cek Tagihan
+              </button>
+              <button onclick="switchTab('fee')" class="p-3 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+                <i data-lucide="wallet" class="w-4 h-4"></i> Rekap Fee
+              </button>
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs flex flex-wrap gap-2.5">
+          <button onclick="switchTab('jadwal')" class="px-4 py-2.5 rounded-xl bg-brand text-white text-xs font-bold flex items-center gap-1.5"><i data-lucide="calendar-days" class="w-4 h-4"></i> Lihat Jadwal Saya</button>
+          <button onclick="switchTab('absensi')" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5"><i data-lucide="clipboard-check" class="w-4 h-4"></i> Isi Absensi</button>
+          <button onclick="switchTab('fee')" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold flex items-center gap-1.5"><i data-lucide="wallet" class="w-4 h-4"></i> Fee Bulan Ini</button>
+        </div>
+      `;
+    },
 
-  if (!STATE.user) {
-    // Ambil identitas & logo publik secara ringan untuk halaman login + favicon
-    apiPost('getPublicData', {}, { silent: true })
-      .then(pub => {
-        if (!STATE.user && pub) {
-          STATE.data = pub;
-          applyTheme(pub?.Setting?.Theme_Color);
-          applyFavicon();
-          renderLoginPage();
+    today_schedule: () => {
+      const pgjMap = {};
+      pgjList.forEach(p => { pgjMap[p.ID_Pengajar] = p; });
+      const rngMap = {};
+      (STATE.data?.Ruangan || []).forEach(r => { rngMap[r.ID_Ruangan] = r; });
+
+      return `
+        <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="text-sm font-extrabold text-slate-900">Jadwal Hari Ini (${esc(getHariName(new Date()))}, ${esc(formatShortDate(todayYmd))})</h4>
+            <button onclick="switchTab('jadwal')" class="text-xs font-bold text-brand hover:underline">Lihat Minggu Ini</button>
+          </div>
+          ${todaySessions.length === 0 ? `
+            <p class="text-xs text-slate-400 py-6 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">Tidak ada jadwal kelas hari ini.</p>
+          ` : `
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              ${todaySessions.map(s => {
+                const pgj = pgjMap[s.ID_Pengajar];
+                const rng = rngMap[s.ID_Ruangan];
+                const isLibur = s.Status_Sesi === 'Kosong / Libur';
+                const isDone = s.Status_Sesi === 'Selesai';
+                const color = isLibur ? '#cbd5e1' : (pgj?.Warna_Hex || '#94a3b8');
+                const canAbsen = !isLibur && !String(s.ID_Sesi || '').startsWith('DRAFT-');
+                return `
+                  <div class="border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-2 hover:border-slate-300 transition">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      <div class="w-1.5 h-10 rounded-full shrink-0" style="background:${esc(color)}"></div>
+                      <div class="min-w-0">
+                        <p class="text-xs font-extrabold text-slate-900 truncate ${isLibur ? 'line-through opacity-60' : ''}">${esc(s.Kelas_Kelompok)} • ${esc(s.Mapel)}</p>
+                        <p class="text-[11px] text-slate-500 truncate">${esc(s.Jam_Mulai)}–${esc(s.Jam_Selesai)} ${pgj ? `• ${esc(pgj.Nama)}` : ''} ${rng ? `• ${esc(rng.Nama_Ruang)}` : ''}</p>
+                      </div>
+                    </div>
+                    ${canAbsen ? `
+                      <button onclick="openAbsensiModal('${esc(s.ID_Sesi)}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 ${isDone ? 'bg-emerald-50 text-emerald-700' : 'bg-brand-soft text-brand'}">
+                        ${isDone ? '✓ Edit' : 'Absen'}
+                      </button>
+                    ` : `<span class="text-[10px] font-bold px-2 py-1 rounded-lg bg-slate-100 text-slate-500">${esc(isLibur ? 'Libur' : 'Draft')}</span>`}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    },
+
+    attendance_progress: () => `
+      <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h4 class="text-sm font-extrabold text-slate-900">Progress Absensi Minggu Ini</h4>
+            <p class="text-xs text-slate-500">${esc(curW.label)}</p>
+          </div>
+          <span class="text-lg font-extrabold text-brand">${weekPct}%</span>
+        </div>
+        <div class="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
+          <div class="h-full rounded-full bg-brand transition-all duration-300" style="width:${weekPct}%"></div>
+        </div>
+        <div class="flex items-center justify-between text-[11px] font-semibold text-slate-500">
+          <span>${weekDone} sesi selesai diabsen</span>
+          <span>${Math.max(0, weekSessions.length - weekDone)} sesi menunggu</span>
+        </div>
+      </div>
+    `,
+
+    alerts: () => {
+      const items = [];
+      if (isAdmin) {
+        const draftCount = safeDraftCount();
+        if (draftCount > 0) {
+          items.push({ tone: 'amber', text: `Ada ${draftCount} perubahan draft jadwal belum disimpan ke server.`, action: `switchTab('jadwal')`, btn: 'Buka Jadwal' });
         }
-      })
-      .catch(() => {});
-    renderLoginPage();
-    return;
-  }
+        const needComplete = activeMurids.filter(m =>
+          String(m.Preferensi_Waktu || '').toUpperCase().includes('PERLU DILENGKAPI')
+          || (Number(m.Tarif_Default || 0) === 0 && m.Skema_Biaya === 'Per Pertemuan')
+        );
+        if (needComplete.length > 0) {
+          items.push({ tone: 'amber', text: `${needComplete.length} murid aktif perlu dilengkapi datanya / tarifnya masih Rp0.`, action: `STATE.filters.muridSearch=''; switchTab('murid')`, btn: 'Cek Murid' });
+        }
+        const noGroup = activeMurids.filter(m => getKelompokOfMurid(m.ID_Murid).length === 0);
+        if (noGroup.length > 0) {
+          items.push({ tone: 'sky', text: `${noGroup.length} murid aktif belum terdaftar di kelompok belajar manapun.`, action: `switchTab('kelompok')`, btn: 'Atur Kelompok' });
+        }
+        const unlinkedPgj = pgjList.filter(p => !(STATE.data?.Users || []).some(u => u.ID_Pengajar === p.ID_Pengajar));
+        if (unlinkedPgj.length > 0) {
+          items.push({ tone: 'slate', text: `${unlinkedPgj.length} pengajar belum memiliki akun login tertaut.`, action: `STATE.filters.masterTab='pengajar'; switchTab('master')`, btn: 'Lihat' });
+        }
+        const conflictCount = weekSessions.filter(s => evaluateSessionValidation(s, weekSessions).level === 'red').length;
+        if (conflictCount > 0) {
+          items.push({ tone: 'rose', text: `Terdeteksi ${conflictCount} sesi berpotensi bentrok pada minggu ini!`, action: `switchTab('jadwal')`, btn: 'Audit' });
+        }
+        const oldCount = sessions.filter(s => isOlderThan90Days(s.Tanggal)).length;
+        if (oldCount > 0) {
+          items.push({ tone: 'slate', text: `Ada ${oldCount} jadwal lebih dari 3 bulan yang bisa dibersihkan.`, action: `STATE.filters.settingTab='sistem'; switchTab('pengaturan')`, btn: 'Bersihkan' });
+        }
+        if (belumLunasCount > 0) {
+          items.push({ tone: 'amber', text: `${belumLunasCount} tagihan murid bulan ${formatBulanSaja(curMonth)} belum lunas (${formatRp(totalPiutang)}).`, action: `STATE.filters.bulan='${curMonth}'; STATE.filters.tagihanStatus='Belum'; switchTab('tagihan')`, btn: 'Tagihan' });
+        }
+      } else {
+        const pendingMine = weekSessions.filter(s => s.Status_Sesi !== 'Selesai' && s.Tanggal <= todayYmd);
+        if (pendingMine.length > 0) {
+          items.push({ tone: 'amber', text: `Ada ${pendingMine.length} sesi minggu ini yang belum selesai diabsen.`, action: `switchTab('absensi')`, btn: 'Isi Absen' });
+        }
+      }
 
-  // Muat cache instan lalu sinkronkan di latar belakang (zero-delay startup)
-  const cached = loadDataCache(STATE.user.Role);
-  if (cached) {
-    STATE.data = cached;
-    applyTheme(STATE.data?.Setting?.Theme_Color);
-    applyFavicon();
-    renderAppShell();
-    refreshData({ silent: true }).then(() => {
-      // Hindari menimpa jika modal sedang terbuka atau draft sedang diedit
-      const modalOpen = !document.getElementById('modal-root')?.classList.contains('hidden');
-      const hasDraft = typeof getDraftJadwalCount === 'function' && getDraftJadwalCount() > 0;
-      if (!modalOpen && !hasDraft) renderAppShell();
-    }).catch(() => {});
-  } else {
-    try {
-      await refreshData({ silent: false });
-      renderAppShell();
-    } catch (err) {
-      showToast('Gagal memuat data awal: ' + err.message, 'error');
-      renderAppShell();
+      if (items.length === 0) {
+        return `
+          <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs flex items-center gap-3 text-emerald-700">
+            <i data-lucide="check-circle-2" class="w-5 h-5 shrink-0"></i>
+            <p class="text-xs sm:text-sm font-semibold">Semua rapi! Tidak ada peringatan jadwal, kelompok, maupun tagihan saat ini.</p>
+          </div>
+        `;
+      }
+
+      const toneMap = {
+        rose: 'bg-rose-50 border-rose-200 text-rose-800',
+        amber: 'bg-amber-50 border-amber-200 text-amber-900',
+        sky: 'bg-sky-50 border-sky-200 text-sky-900',
+        slate: 'bg-slate-50 border-slate-200 text-slate-800'
+      };
+
+      return `
+        <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs space-y-2.5">
+          <h4 class="text-sm font-extrabold text-slate-900">Pusat Perhatian</h4>
+          <div class="space-y-2">
+            ${items.map(it => `
+              <div class="p-3 rounded-xl border ${toneMap[it.tone] || toneMap.slate} flex items-center justify-between gap-2 text-xs font-semibold">
+                <span>${esc(it.text)}</span>
+                <button onclick="${it.action}" class="px-2.5 py-1 rounded-lg bg-white border border-black/10 text-[11px] font-bold shrink-0 hover:bg-slate-50">${esc(it.btn)}</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    },
+
+    teacher_overview: () => {
+      if (!isAdmin) return '';
+      return `
+        <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs space-y-3">
+          <div class="flex items-center justify-between">
+            <h4 class="text-sm font-extrabold text-slate-900">Ringkasan Pengajar Aktif</h4>
+            <button onclick="STATE.filters.masterTab='pengajar'; switchTab('master')" class="text-xs font-bold text-brand hover:underline">Kelola</button>
+          </div>
+          ${pgjList.length === 0 ? `<p class="text-xs text-slate-400">Belum ada pengajar.</p>` : `
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              ${pgjList.map(p => {
+                const f = feeData.find(x => x.pengajar.ID_Pengajar === p.ID_Pengajar);
+                const wCount = weekSessions.filter(s => s.ID_Pengajar === p.ID_Pengajar).length;
+                const bg = p.Warna_Hex || '#cbd5e1';
+                return `
+                  <div class="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      <div class="w-8 h-8 rounded-lg flex items-center justify-center text-[11px] font-extrabold shrink-0 border border-black/10" style="background:${esc(bg)}; color:${getContrastColor(bg)};">
+                        ${esc((p.Nama || 'P').slice(0, 2).toUpperCase())}
+                      </div>
+                      <div class="min-w-0">
+                        <p class="text-xs font-bold text-slate-900 truncate">${esc(p.Nama)}</p>
+                        <p class="text-[11px] text-slate-500 truncate">${esc(p.Mapel_Utama || '-')} • ${wCount} sesi minggu ini</p>
+                      </div>
+                    </div>
+                    <span class="text-xs font-extrabold text-emerald-700 shrink-0">${formatRp(f?.totalFee || 0)}</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </div>
+      `;
     }
-  }
-}
+  };
 
-document.addEventListener('DOMContentLoaded', bootstrapApp);
+  const widgetHtml = (cfg.widgets || [])
+    .filter(w => w.enabled && typeof widgetRenderers[w.id] === 'function')
+    .map(w => widgetRenderers[w.id]())
+    .filter(Boolean)
+    .join('');
+
+  return `${bannerHtml}${unlinkWarn}${widgetHtml}`;
+}
