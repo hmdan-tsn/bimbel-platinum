@@ -1,275 +1,276 @@
 /**
  * =========================================================================
- * BIMBEL PLATINUM — CORE, CONFIG, HELPER, CACHE & KALKULASI (V3.1)
+ * BIMBEL PLATINUM — CORE (CONFIG, STATE, HELPERS, API & ENGINE HITUNGAN)
  * =========================================================================
  */
 
-// GANTI DENGAN URL WEB APP GOOGLE APPS SCRIPT ANDA
-const GAS_URL = 'https://script.google.com/macros/s/AKfycbw_FemODyJ0Z0-dRcTJtJzXNbC5cpyu1v3fyHmyiU_Np0yRMxbSGWw3zEZ6E4pYgkOtaA/exec';
+// Tempel URL Web App Google Apps Script Anda di dalam tanda kutip di bawah ini
+const GAS_URL = "https://script.google.com/macros/s/AKfycbxNEIx6lR2Nkn2btGMnT1OoA55YXeEpr7RgCeVlXw_a9oql1JIA8IB789fC5nUF1XWIYQ/exec";
 
-const STORAGE_KEY_USER = 'BP_USER_V3';
-const STORAGE_KEY_CACHE = 'BP_CACHE_V3';
-
-const HARI_LIST = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
-const HARI_SHORT = {
-  Senin: 'Sen', Selasa: 'Sel', Rabu: 'Rab', Kamis: 'Kam',
-  Jumat: 'Jum', Sabtu: 'Sab', Minggu: 'Min'
-};
-const BULAN_NAMA = [
-  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-];
-
+const BILLABLE_STATUSES = ['Hadir', 'Izin', 'Alpa'];
 const ABSEN_OPTIONS = ['Hadir', 'Izin', 'Izin (Pengganti)', 'Alpa'];
-const BILLABLE_STATUSES = ['Hadir', 'Alpa'];
+const HARI_LIST = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+const HARI_SHORT = { Senin: 'Sen', Selasa: 'Sel', Rabu: 'Rab', Kamis: 'Kam', Jumat: 'Jum', Sabtu: 'Sab', Minggu: 'Min' };
+const BULAN_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const BULAN_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
 const THEME_PRESETS = [
-  { name: 'Biru Platinum', hex: '#1d4ed8' },
-  { name: 'Indigo Modern', hex: '#4338ca' },
-  { name: 'Emerald Segar', hex: '#047857' },
-  { name: 'Teal Elegan', hex: '#0f766e' },
-  { name: 'Slate Gelap', hex: '#1e293b' },
-  { name: 'Rose Hangat', hex: '#be123c' },
-  { name: 'Amber Klasik', hex: '#b45309' }
+  { name: 'Royal Blue Platinum', hex: '#1d4ed8' },
+  { name: 'Emerald', hex: '#059669' },
+  { name: 'Indigo', hex: '#4f46e5' },
+  { name: 'Rose', hex: '#e11d48' },
+  { name: 'Amber', hex: '#d97706' },
+  { name: 'Teal', hex: '#0d9488' },
+  { name: 'Slate', hex: '#334155' }
 ];
 
 const TEACHER_COLOR_PALETTE = [
-  { name: 'Biru Langit', hex: '#38bdf8' },
-  { name: 'Kuning Cerah', hex: '#fde047' },
-  { name: 'Hijau Mint', hex: '#4ade80' },
-  { name: 'Merah Muda', hex: '#f472b6' },
-  { name: 'Oranye Lembut', hex: '#fb923c' },
-  { name: 'Ungu Lavender', hex: '#c084fc' },
-  { name: 'Toska', hex: '#2dd4bf' },
-  { name: 'Lime', hex: '#a3e635' },
-  { name: 'Coral', hex: '#fb7185' },
-  { name: 'Indigo Muda', hex: '#818cf8' },
-  { name: 'Biru Tua', hex: '#2563eb' },
-  { name: 'Emerald', hex: '#10b981' },
-  { name: 'Amber', hex: '#f59e0b' },
-  { name: 'Fuchsia', hex: '#e879f9' },
-  { name: 'Cyan', hex: '#22d3ee' },
-  { name: 'Rose', hex: '#f43f5e' }
+  { hex: '#2563eb', name: 'Biru Royal' },
+  { hex: '#059669', name: 'Hijau Emerald' },
+  { hex: '#dc2626', name: 'Merah Crimson' },
+  { hex: '#d97706', name: 'Oranye Amber' },
+  { hex: '#7c3aed', name: 'Ungu Violet' },
+  { hex: '#0891b2', name: 'Biru Cyan' },
+  { hex: '#db2777', name: 'Pink Magenta' },
+  { hex: '#65a30d', name: 'Hijau Lime' },
+  { hex: '#ea580c', name: 'Oranye Terang' },
+  { hex: '#4f46e5', name: 'Indigo' },
+  { hex: '#0d9488', name: 'Teal' },
+  { hex: '#eab308', name: 'Kuning Emas' },
+  { hex: '#9333ea', name: 'Ungu Plum' },
+  { hex: '#0284c7', name: 'Biru Langit' },
+  { hex: '#be123c', name: 'Merah Rose' },
+  { hex: '#16a34a', name: 'Hijau Daun' },
+  { hex: '#f97316', name: 'Jingga' },
+  { hex: '#06b6d4', name: 'Aqua' },
+  { hex: '#ec4899', name: 'Pink Cerah' },
+  { hex: '#92400e', name: 'Coklat Karamel' },
+  { hex: '#38bdf8', name: 'Langit Muda' },
+  { hex: '#84cc16', name: 'Lime Muda' },
+  { hex: '#fbbf24', name: 'Kuning Cerah' },
+  { hex: '#475569', name: 'Abu Slate' }
 ];
 
-const STATE = {
-  user: null,
-  data: null,
-  isPublicMode: false,
-  currentTab: 'dashboard',
-  lastSyncAt: null,
-  filters: {
-    weekKey: '',
-    pengajar: '',
-    kategori: '',
-    kelas: '',
-    scheduleViewMode: 'auto',
-    mobileScheduleDay: '',
-    absenWeekKey: '',
-    absenStatus: '',
-    rekapTab: 'kehadiran',
-    rekapRange: 'minggu_ini',
-    rekapSearch: '',
-    rekapPengajar: '',
-    rekapProgram: '',
-    bulan: '',
-    tagihanSearch: '',
-    tagihanStatus: '',
-    feePengajar: '',
-    feeMode: 'platinum',
-    muridSearch: '',
-    muridProgram: '',
-    muridStatus: 'Aktif',
-    kelompokSearch: '',
-    kelompokProgram: '',
-    kelompokStatus: 'Aktif',
-    masterTab: 'pengajar',
-    settingTab: 'program'
-  },
-  draftJadwal: {
-    snapshot: null,
-    createdIds: [],
-    updatedIds: [],
-    deletedIds: []
-  }
-};
+const STORAGE_KEY_SESSION = 'bp_user_session_v5';
+const STORAGE_KEY_CACHE = 'bp_cache_v5';
 
 /**
  * =========================================================================
- * 1. UTILITAS STRING, FORMAT, TANGGAL, JAM & SORTING NATURAL
+ * DEFAULT KONFIGURASI PROGRAM & DASHBOARD
  * =========================================================================
  */
-function esc(val) {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+function getDefaultProgramConfig() {
+  const regTiers = { '1': 20000, '2': 25000, '3': 30000, '4': 35000, '5': 40000, '6': 45000, '7': 50000, '8': 50000, '9+': 50000 };
+  return [
+    { id: 'prg-reg-sd', name: 'Reguler SD', color: '#2563eb', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 30000, feeMode: 'tiered', flatFee: 30000, hideSiswaIfFlat: false, tiers: { ...regTiers } },
+    { id: 'prg-reg-smpsma', name: 'Reguler SMP/SMA', color: '#0ea5e9', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 35000, feeMode: 'tiered', flatFee: 35000, hideSiswaIfFlat: false, tiers: { ...regTiers } },
+    { id: 'prg-tka', name: 'TKA', color: '#7c3aed', defaultTipe: 'Offline', defaultSkema: 'Paket Bulanan', defaultTarifMurid: 400000, feeMode: 'flat', flatFee: 50000, hideSiswaIfFlat: true, tiers: { '1': 50000, '2': 50000, '3': 50000, '4': 50000, '5': 50000, '6': 50000, '7': 50000, '8': 50000, '9+': 50000 } },
+    { id: 'prg-utbk', name: 'UTBK', color: '#059669', defaultTipe: 'Offline', defaultSkema: 'Paket Bulanan', defaultTarifMurid: 500000, feeMode: 'flat', flatFee: 50000, hideSiswaIfFlat: true, tiers: { '1': 50000, '2': 50000, '3': 50000, '4': 50000, '5': 50000, '6': 50000, '7': 50000, '8': 50000, '9+': 50000 } },
+    { id: 'prg-privat', name: 'Privat', color: '#d97706', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 60000, feeMode: 'tiered', flatFee: 25000, hideSiswaIfFlat: false, tiers: { '1': 25000, '2': 30000, '3': 35000, '4': 40000, '5': 45000, '6': 50000, '7': 50000, '8': 50000, '9+': 50000 } },
+    { id: 'prg-online', name: 'Kelas Online', color: '#0d9488', defaultTipe: 'Online', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 30000, feeMode: 'flat', flatFee: 30000, hideSiswaIfFlat: false, tiers: { '1': 30000, '2': 30000, '3': 30000, '4': 30000, '5': 30000, '6': 30000, '7': 30000, '8': 30000, '9+': 30000 } }
+  ];
 }
 
-function normKey(s) {
-  return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+function getDefaultDashboardConfig() {
+  return {
+    showBanner: true,
+    bannerTitle: 'Selamat Datang di Pusat Kontrol',
+    bannerSubtitle: 'Pantau jadwal KBM, kelompok belajar, absensi, tagihan murid, dan fee tentor secara real-time.',
+    bannerStyle: 'gradient',
+    density: 'comfortable',
+    cardRadius: 'rounded',
+    widgets: [
+      { id: 'kpi_cards', label: 'Ringkasan KPI (4 Kartu)', enabled: true },
+      { id: 'quick_actions', label: 'Tombol Aksi Cepat', enabled: true },
+      { id: 'today_schedule', label: 'Jadwal Hari Ini', enabled: true },
+      { id: 'attendance_progress', label: 'Progress Absensi Minggu Ini', enabled: true },
+      { id: 'alerts', label: 'Pusat Perhatian & Tagihan', enabled: true },
+      { id: 'teacher_overview', label: 'Ringkasan Pengajar Aktif', enabled: true }
+    ]
+  };
 }
 
-function generateId(prefix = 'ID') {
-  return `${prefix}-${Date.now().toString(36).toUpperCase().slice(-5)}${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+function getDashboardConfig() {
+  const raw = STATE.data?.Setting?.Dashboard_Config;
+  const def = getDefaultDashboardConfig();
+  if (!raw) return def;
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== 'object') return def;
+    const widgets = Array.isArray(parsed.widgets) && parsed.widgets.length > 0 ? parsed.widgets : def.widgets;
+    return { ...def, ...parsed, widgets };
+  } catch (e) {
+    return def;
+  }
 }
 
-function parseIdList(val) {
-  if (!val) return [];
-  return Array.from(new Set(String(val).split(/[,;\n]+/).map(x => x.trim()).filter(Boolean)));
-}
-
-function serializeIdList(arr) {
-  return Array.from(new Set((arr || []).map(x => String(x || '').trim()).filter(Boolean))).join(',');
-}
-
-function parseMapelList(val) {
-  if (!val) return [];
-  const seen = new Set();
-  const out = [];
-  String(val).split(/[,;\n]+/).forEach(item => {
-    const clean = item.trim();
-    const k = normKey(clean);
-    if (clean && !seen.has(k)) {
-      seen.add(k);
-      out.push(clean);
-    }
-  });
-  return out;
-}
-
-function serializeMapelList(arr) {
-  return parseMapelList(Array.isArray(arr) ? arr.join(',') : arr).join(', ');
-}
-
-function formatRp(num) {
-  const n = Number(num || 0);
-  if (!isFinite(n)) return 'Rp0';
-  const sign = n < 0 ? '-' : '';
-  return `${sign}Rp${Math.round(Math.abs(n)).toLocaleString('id-ID')}`;
-}
-
-function formatWaNumber(raw) {
-  let digits = String(raw || '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('0')) digits = '62' + digits.slice(1);
-  else if (digits.startsWith('8')) digits = '62' + digits;
-  return digits;
-}
-
-function toYMD(date) {
-  const d = date instanceof Date ? date : new Date(date);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+/**
+ * =========================================================================
+ * HELPER TANGGAL, WAKTU, FORMAT JAM & PENGURUTAN KELAS
+ * =========================================================================
+ */
+function toYMD(d) {
+  const yr = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${yr}-${mo}-${da}`;
 }
 
 function parseYMD(str) {
-  const m = String(str || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (!m) return new Date();
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (!str) return new Date();
+  const [y, m, d] = String(str).split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
 }
 
-function addDays(date, days) {
-  const d = new Date(date.getTime());
-  d.setDate(d.getDate() + days);
-  return d;
+function addDays(d, n) {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 }
 
-function getMondayOf(date) {
-  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const day = d.getDay(); // 0=Min, 1=Sen, ..., 6=Sab
+function getMondayOf(d) {
+  const day = d.getDay();
   const diff = day === 0 ? -6 : 1 - day;
-  d.setDate(d.getDate() + diff);
-  return d;
+  return addDays(d, diff);
 }
 
-function getHariName(date) {
-  const d = date instanceof Date ? date : parseYMD(date);
-  const idx = d.getDay(); // 0=Minggu
-  return idx === 0 ? 'Minggu' : HARI_LIST[idx - 1];
+function getHariName(d) {
+  const map = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  return map[d.getDay()];
 }
 
 function formatShortDate(ymd) {
-  if (!ymd) return '-';
   const d = parseYMD(ymd);
-  return `${d.getDate()} ${BULAN_NAMA[d.getMonth()].slice(0, 3)}`;
+  return `${d.getDate()} ${BULAN_SHORT[d.getMonth()]}`;
 }
 
 function formatFullDate(ymd) {
-  if (!ymd) return '-';
   const d = parseYMD(ymd);
-  return `${d.getDate()} ${BULAN_NAMA[d.getMonth()]} ${d.getFullYear()}`;
+  return `${d.getDate()} ${BULAN_SHORT[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 function formatBulanNama(ym) {
-  const m = String(ym || '').match(/^(\d{4})-(\d{1,2})/);
-  if (!m) return ym || '-';
-  const idx = Number(m[2]) - 1;
-  return `${BULAN_NAMA[idx] || m[2]} ${m[1]}`;
+  if (!ym || !String(ym).includes('-')) return ym || '';
+  const [y, m] = String(ym).split('-').map(Number);
+  return `${BULAN_FULL[(m || 1) - 1]} ${y}`;
+}
+
+function formatBulanSaja(ym) {
+  if (!ym || !String(ym).includes('-')) return ym || '';
+  const [, m] = String(ym).split('-').map(Number);
+  return `${BULAN_FULL[(m || 1) - 1]}`;
+}
+
+function buildWeekObj(mondayDate) {
+  const sundayDate = addDays(mondayDate, 6);
+  const weekOfMonth = Math.ceil(mondayDate.getDate() / 7);
+  const sameYear = mondayDate.getFullYear() === sundayDate.getFullYear();
+  const startStr = sameYear
+    ? `${mondayDate.getDate()} ${BULAN_SHORT[mondayDate.getMonth()]}`
+    : `${mondayDate.getDate()} ${BULAN_SHORT[mondayDate.getMonth()]} ${mondayDate.getFullYear()}`;
+  const endStr = `${sundayDate.getDate()} ${BULAN_SHORT[sundayDate.getMonth()]} ${sundayDate.getFullYear()}`;
+  const label = `Minggu ${weekOfMonth} (${startStr} – ${endStr})`;
+  const datesByHari = {};
+  HARI_LIST.forEach((h, idx) => { datesByHari[h] = toYMD(addDays(mondayDate, idx)); });
+  return { key: toYMD(mondayDate), label, startDate: toYMD(mondayDate), endDate: toYMD(sundayDate), datesByHari };
+}
+
+function getAvailableWeeks() {
+  const today = new Date();
+  const currentMon = getMondayOf(today);
+  const cutoff = addDays(today, -95);
+  const weeks = [];
+  for (let w = -13; w <= 4; w++) {
+    const mon = addDays(currentMon, w * 7);
+    const sun = addDays(mon, 6);
+    if (sun >= cutoff) weeks.push(buildWeekObj(mon));
+  }
+  return weeks.reverse();
+}
+
+function getCurrentWeekObj() {
+  return buildWeekObj(getMondayOf(new Date()));
 }
 
 function isOlderThan90Days(ymd) {
   if (!ymd) return false;
-  const d = parseYMD(ymd);
-  const limit = addDays(new Date(), -95);
-  return d < limit;
+  return parseYMD(ymd) < addDays(new Date(), -95);
 }
 
-function timeToMin(hhmm) {
-  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})/);
-  if (!m) return -1;
-  return Number(m[1]) * 60 + Number(m[2]);
+function esc(str) {
+  return String(str === undefined || str === null ? '' : str)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function addMinutesToTime(hhmm, addMins = 90) {
-  const cur = timeToMin(hhmm);
-  if (cur < 0) return '';
-  const total = Math.min(23 * 60 + 59, Math.max(0, cur + addMins));
-  const h = String(Math.floor(total / 60)).padStart(2, '0');
-  const m = String(total % 60).padStart(2, '0');
-  return `${h}:${m}`;
+function normKey(str) {
+  return String(str || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-function isSundayVisible() {
-  return String(STATE.data?.Setting?.Show_Sunday || 'false').toLowerCase() === 'true';
+function parseIdList(raw) {
+  const seen = {};
+  const out = [];
+  String(raw || '').split(',').forEach(s => {
+    const id = s.trim();
+    if (id && !seen[id]) { seen[id] = true; out.push(id); }
+  });
+  return out;
 }
 
-function getVisibleHariList() {
-  return isSundayVisible() ? HARI_LIST : HARI_LIST.slice(0, 6);
+function serializeIdList(arr) {
+  const seen = {};
+  const out = [];
+  (arr || []).forEach(s => {
+    const id = String(s || '').trim();
+    if (id && !seen[id]) { seen[id] = true; out.push(id); }
+  });
+  return out.join(', ');
 }
 
-function getTimeFormat() {
-  return STATE.data?.Setting?.Time_Format === '12h' ? '12h' : '24h';
+function formatRp(num) {
+  return 'Rp' + Number(num || 0).toLocaleString('id-ID');
 }
 
-function formatTimeDisplay(hhmm) {
-  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})/);
-  if (!m) return String(hhmm || '');
-  const h = Number(m[1]);
-  const mm = m[2];
-  if (getTimeFormat() === '12h') {
-    const suffix = h >= 12 ? 'PM' : 'AM';
-    const h12 = h % 12 === 0 ? 12 : h % 12;
-    return `${h12}:${mm} ${suffix}`;
-  }
-  return `${String(h).padStart(2, '0')}:${mm}`;
+function formatRpDec(num) {
+  return 'Rp' + Number(num || 0).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function formatTimeRange(start, end) {
-  if (!start && !end) return '-';
-  if (!end) return formatTimeDisplay(start);
-  return `${formatTimeDisplay(start)}–${formatTimeDisplay(end)}`;
+function generateId(prefix) {
+  return prefix + '-' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 90 + 10);
 }
 
-/**
- * Pengurutan natural kelas: angka terendah dulu, baru abjad.
- * Contoh: 1, 2A, 2B, 3, 4A, 10A, 11 IPA, TKA, UTBK
- */
-function compareKelasNatural(a, b) {
+function timeToMin(t) {
+  if (!t || !String(t).includes(':')) return -1;
+  const [h, m] = String(t).split(':').map(Number);
+  return (h * 60) + (m || 0);
+}
+
+function addMinutesToTime(hhmm, mins = 90) {
+  const start = timeToMin(hhmm);
+  if (start < 0) return hhmm || '16:00';
+  const total = Math.min(23 * 60 + 59, start + mins);
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function isOverlap(s1, e1, s2, e2) {
+  const a1 = timeToMin(s1), b1 = timeToMin(e1), a2 = timeToMin(s2), b2 = timeToMin(e2);
+  if (a1 < 0 || b1 < 0 || a2 < 0 || b2 < 0) return false;
+  return a1 < b2 && a2 < b1;
+}
+
+function formatWaNumber(no) {
+  let n = String(no || '').replace(/[^0-9]/g, '');
+  if (n.startsWith('0')) n = '62' + n.slice(1);
+  return n;
+}
+
+function getWibGreeting() {
+  const h = new Date().getHours();
+  if (h < 11) return 'Selamat Pagi';
+  if (h < 15) return 'Selamat Siang';
+  if (h < 18) return 'Selamat Sore';
+  return 'Selamat Malam';
+}
+
+// Urutkan nama kelas dari tingkat angka terendah baru abjad (1, 2A, 2B, 3, 4A, ..., 10, 11A, 12)
+function compareClassName(a, b) {
   const sa = String(a || '').trim();
   const sb = String(b || '').trim();
   const na = sa.match(/\d+/);
@@ -285,240 +286,209 @@ function compareKelasNatural(a, b) {
   return sa.localeCompare(sb, 'id', { numeric: true, sensitivity: 'base' });
 }
 
-function buildWeekObj(mondayDate) {
-  const mon = getMondayOf(mondayDate);
-  const sun = addDays(mon, 6);
-  const sat = addDays(mon, 5);
-  const datesByHari = {};
-  HARI_LIST.forEach((h, i) => { datesByHari[h] = toYMD(addDays(mon, i)); });
-  const endVis = isSundayVisible() ? sun : sat;
-  return {
-    key: toYMD(mon),
-    startDate: toYMD(mon),
-    endDate: toYMD(sun),
-    datesByHari,
-    label: `${formatShortDate(toYMD(mon))} – ${formatShortDate(toYMD(endVis))} ${endVis.getFullYear()}`
-  };
+// Format jam 24 Jam (default) atau 12 Jam (AM/PM)
+function getTimeFormat() {
+  if (STATE.filters.timeFormat) return STATE.filters.timeFormat;
+  const saved = STATE.data?.Setting?.Time_Format || localStorage.getItem('bp_time_format') || '24h';
+  return saved === '12h' ? '12h' : '24h';
 }
 
-function getCurrentWeekObj() {
-  return buildWeekObj(new Date());
-}
-
-function getAvailableWeeks() {
-  const map = new Map();
-  const todayMon = getMondayOf(new Date());
-  for (let offset = -3; offset <= 4; offset++) {
-    const w = buildWeekObj(addDays(todayMon, offset * 7));
-    map.set(w.key, w);
+function toggleTimeFormat() {
+  const next = getTimeFormat() === '24h' ? '12h' : '24h';
+  STATE.filters.timeFormat = next;
+  try { localStorage.setItem('bp_time_format', next); } catch (e) {}
+  if (STATE.user?.Role === 'Admin' && STATE.data?.Setting) {
+    STATE.data.Setting.Time_Format = next;
+    saveDataToCache();
+    apiPost('saveSettings', { settings: { Time_Format: next }, actor: STATE.user.Nama_Tampil }, { silent: true }).catch(() => {});
   }
-  (STATE.data?.Jadwal_Sesi || []).forEach(s => {
-    if (s.Tanggal) {
-      const w = buildWeekObj(parseYMD(s.Tanggal));
-      map.set(w.key, w);
+  if (STATE.isPublicMode && typeof renderPublicSchedulePage === 'function') renderPublicSchedulePage();
+  else if (typeof renderCurrentTab === 'function') renderCurrentTab();
+}
+
+function formatTimeDisplay(hhmm) {
+  const str = String(hhmm || '').trim();
+  if (!str || !str.includes(':')) return str;
+  const [hRaw, mRaw] = str.split(':');
+  const h = parseInt(hRaw, 10);
+  const m = String(parseInt(mRaw, 10) || 0).padStart(2, '0');
+  if (isNaN(h)) return str;
+  if (getTimeFormat() === '24h') {
+    return `${String(h).padStart(2, '0')}:${m}`;
+  }
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${String(h12).padStart(2, '0')}:${m} ${suffix}`;
+}
+
+function formatTimeRange(start, end) {
+  return `${formatTimeDisplay(start)}–${formatTimeDisplay(end)}`;
+}
+
+// Opsi tampilkan / sembunyikan hari Minggu (default: sembunyi karena umumnya libur)
+function isSundayVisible() {
+  if (STATE.filters.showSunday !== null && STATE.filters.showSunday !== undefined) {
+    return Boolean(STATE.filters.showSunday);
+  }
+  const settingVal = STATE.data?.Setting?.Show_Sunday;
+  if (settingVal === 'true') return true;
+  if (settingVal === 'false') return false;
+  return localStorage.getItem('bp_show_sunday') === 'true';
+}
+
+function getVisibleHariList() {
+  return isSundayVisible() ? HARI_LIST : HARI_LIST.filter(h => h !== 'Minggu');
+}
+
+function toggleShowSunday() {
+  const next = !isSundayVisible();
+  STATE.filters.showSunday = next;
+  try { localStorage.setItem('bp_show_sunday', String(next)); } catch (e) {}
+  if (!next && STATE.filters.mobileScheduleDay === 'Minggu') {
+    STATE.filters.mobileScheduleDay = 'Senin';
+  }
+  if (STATE.user?.Role === 'Admin' && STATE.data?.Setting) {
+    STATE.data.Setting.Show_Sunday = String(next);
+    saveDataToCache();
+    apiPost('saveSettings', { settings: { Show_Sunday: String(next) }, actor: STATE.user.Nama_Tampil }, { silent: true }).catch(() => {});
+  }
+  if (STATE.isPublicMode && typeof renderPublicSchedulePage === 'function') renderPublicSchedulePage();
+  else if (typeof renderCurrentTab === 'function') renderCurrentTab();
+}
+
+/**
+ * =========================================================================
+ * STATE APLIKASI GLOBAL
+ * =========================================================================
+ */
+const STATE = {
+  user: null,
+  isPublicMode: new URLSearchParams(window.location.search).get('mode') === 'public',
+  syncStatus: 'idle', // 'idle' | 'syncing' | 'synced' | 'offline'
+  lastSyncTime: '',
+  currentTab: 'dashboard',
+  data: null,
+  draftJadwal: {
+    snapshot: null,
+    createdIds: [],
+    updatedIds: [],
+    deletedIds: []
+  },
+  filters: {
+    weekKey: getCurrentWeekObj().key,
+    mobileScheduleDay: getHariName(new Date()) === 'Minggu' ? 'Senin' : getHariName(new Date()),
+    scheduleViewMode: 'auto',
+    pengajar: '',
+    kategori: '',
+    kelas: '',
+    showSunday: null,
+    timeFormat: '',
+    absenWeekKey: getCurrentWeekObj().key,
+    absenStatus: '',
+    rekapRange: 'minggu_ini',
+    rekapPengajar: '',
+    rekapSearch: '',
+    bulan: toYMD(new Date()).slice(0, 7),
+    tagihanStatus: '',
+    tagihanSearch: '',
+    feeMode: 'platinum',
+    feePengajar: '',
+    muridSearch: '',
+    muridStatus: '',
+    muridProgram: '',
+    kelompokSearch: '',
+    kelompokProgram: '',
+    kelompokStatus: '',
+    masterTab: 'pengajar',
+    settingTab: 'program'
+  }
+};
+
+/**
+ * =========================================================================
+ * HELPER CACHE & OPTIMISTIC UI (SIMPAN INSTAN TANPA TUNGGU MODAL)
+ * =========================================================================
+ */
+function saveDataToCache() {
+  if (!STATE.user || !STATE.data) return;
+  try {
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    STATE.lastSyncTime = timeStr;
+    localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify({
+      userId: STATE.user.ID_User,
+      time: timeStr,
+      data: STATE.data
+    }));
+  } catch (e) {}
+}
+
+function upsertLocalRow(sheetName, pkField, rowObj) {
+  if (!STATE.data) return;
+  if (!Array.isArray(STATE.data[sheetName])) STATE.data[sheetName] = [];
+  const idx = STATE.data[sheetName].findIndex(r => String(r[pkField]) === String(rowObj[pkField]));
+  if (idx >= 0) STATE.data[sheetName][idx] = { ...STATE.data[sheetName][idx], ...rowObj };
+  else STATE.data[sheetName].push(rowObj);
+  saveDataToCache();
+}
+
+function deleteLocalRow(sheetName, pkField, id) {
+  if (!STATE.data || !Array.isArray(STATE.data[sheetName])) return;
+  STATE.data[sheetName] = STATE.data[sheetName].filter(r => String(r[pkField]) !== String(id));
+  saveDataToCache();
+}
+
+function syncMuridKelompokLocal(idMurid, kelompokIds, primaryKelompokId = '', mapelByKelompok = null) {
+  if (!STATE.data) return '';
+  const selectedSet = new Set((kelompokIds || []).map(String));
+  let primaryName = '';
+
+  (STATE.data.Kelompok || []).forEach(k => {
+    const members = parseIdList(k.Anggota_IDs);
+    const want = selectedSet.has(String(k.ID_Kelompok));
+    const has = members.includes(idMurid);
+
+    if (want && !primaryName) primaryName = k.Nama_Kelompok;
+    if (want && k.ID_Kelompok === primaryKelompokId) primaryName = k.Nama_Kelompok;
+
+    if (want && !has) {
+      members.push(idMurid);
+      k.Anggota_IDs = serializeIdList(members);
+    } else if (!want && has) {
+      k.Anggota_IDs = serializeIdList(members.filter(x => x !== idMurid));
+    }
+
+    if (mapelByKelompok && typeof mapelByKelompok === 'object') {
+      const mp = parseKelompokMapelMap(k);
+      const val = String(mapelByKelompok[k.ID_Kelompok] || '').trim();
+      if (want && val) mp[idMurid] = val;
+      else delete mp[idMurid];
+      k.Mapel_Anggota = Object.keys(mp).length ? JSON.stringify(mp) : '';
+    } else if (!want && k.Mapel_Anggota) {
+      const mp = parseKelompokMapelMap(k);
+      if (mp[idMurid] !== undefined) {
+        delete mp[idMurid];
+        k.Mapel_Anggota = Object.keys(mp).length ? JSON.stringify(mp) : '';
+      }
     }
   });
-  return Array.from(map.values()).sort((a, b) => b.key.localeCompare(a.key));
-}
 
-function refreshIcons(rootEl = null) {
-  if (!window.lucide) return;
-  try {
-    if (rootEl) {
-      window.lucide.createIcons({ root: rootEl });
-    } else {
-      window.lucide.createIcons();
-    }
-  } catch (e) {
-    try { window.lucide.createIcons(); } catch (_) {}
-  }
+  const m = (STATE.data.Murid || []).find(x => x.ID_Murid === idMurid);
+  if (m) m.Kelas_Kelompok = primaryName;
+  saveDataToCache();
+  return primaryName;
 }
 
 /**
  * =========================================================================
- * 2. WARNA, TEMA, LOGO & FAVICON
+ * HELPER PROGRAM DINAMIS, MULTI-KELOMPOK & MAPEL KHUSUS PER SISWA
  * =========================================================================
  */
-function normalizeHex(hex) {
-  const clean = String(hex || '').trim().replace(/^#/, '');
-  if (/^[0-9a-fA-F]{3}$/.test(clean)) {
-    return '#' + clean.split('').map(c => c + c).join('').toLowerCase();
-  }
-  if (/^[0-9a-fA-F]{6}$/.test(clean)) return '#' + clean.toLowerCase();
-  return '#1d4ed8';
-}
-
-function hexToRgb(hex) {
-  const h = normalizeHex(hex).slice(1);
-  return {
-    r: parseInt(h.slice(0, 2), 16),
-    g: parseInt(h.slice(2, 4), 16),
-    b: parseInt(h.slice(4, 6), 16)
-  };
-}
-
-function getContrastColor(hex) {
-  const { r, g, b } = hexToRgb(hex);
-  const yiq = (r * 299 + g * 587 + b * 114) / 1000;
-  return yiq >= 152 ? '#0f172a' : '#ffffff';
-}
-
-function colorDistance(hex1, hex2) {
-  const c1 = hexToRgb(hex1);
-  const c2 = hexToRgb(hex2);
-  return Math.sqrt(
-    Math.pow(c1.r - c2.r, 2) +
-    Math.pow(c1.g - c2.g, 2) +
-    Math.pow(c1.b - c2.b, 2)
-  );
-}
-
-function getRecommendedTeacherColors(excludePengajarId = '', count = 8) {
-  const used = (STATE.data?.Pengajar || [])
-    .filter(p => p.ID_Pengajar !== excludePengajarId && p.Warna_Hex)
-    .map(p => normalizeHex(p.Warna_Hex));
-
-  return TEACHER_COLOR_PALETTE
-    .map(item => {
-      const hex = normalizeHex(item.hex);
-      const minDist = used.length
-        ? Math.min(...used.map(u => colorDistance(hex, u)))
-        : 999;
-      return { ...item, hex, minDist };
-    })
-    .sort((a, b) => b.minDist - a.minDist)
-    .slice(0, count);
-}
-
-function renderColorPickerBlock(prefix, currentHex, excludeId = '', label = 'Warna di Jadwal') {
-  const hex = normalizeHex(currentHex || '#38bdf8');
-  const recs = getRecommendedTeacherColors(excludeId, 8);
-  return `
-    <div class="space-y-2">
-      <label class="block text-xs font-semibold text-slate-600">${esc(label)}</label>
-      <div class="flex items-center gap-2.5">
-        <input type="color" id="${prefix}-color-inp" name="Warna_Hex" value="${esc(hex)}"
-          oninput="updateColorPickerUI('${prefix}', this.value, '${esc(excludeId)}')"
-          class="w-11 h-9 p-0.5 rounded-lg border border-slate-300 cursor-pointer shrink-0" />
-        <div id="${prefix}-color-preview" class="flex-1 px-3 py-1.5 rounded-lg text-xs font-extrabold text-center border border-black/10"
-          style="background:${esc(hex)}; color:${getContrastColor(hex)};">
-          Contoh Tampilan Kartu Jadwal
-        </div>
-      </div>
-      <div id="${prefix}-color-warn" class="text-[11px] font-semibold"></div>
-      <div>
-        <p class="text-[10px] font-bold text-slate-400 mb-1">Rekomendasi warna kontras (belum dipakai):</p>
-        <div class="flex flex-wrap gap-1.5">
-          ${recs.map(r => `
-            <button type="button" title="${esc(r.name)}"
-              onclick="const el=document.getElementById('${prefix}-color-inp'); if(el){el.value='${r.hex}'; updateColorPickerUI('${prefix}', '${r.hex}', '${esc(excludeId)}');}"
-              class="w-7 h-7 rounded-lg border border-black/15 hover:scale-110 transition shadow-xs"
-              style="background:${r.hex}"></button>
-          `).join('')}
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function updateColorPickerUI(prefix, hexVal, excludeId = '') {
-  const hex = normalizeHex(hexVal);
-  const prev = document.getElementById(`${prefix}-color-preview`);
-  const warn = document.getElementById(`${prefix}-color-warn`);
-  if (prev) {
-    prev.style.background = hex;
-    prev.style.color = getContrastColor(hex);
-  }
-  if (warn) {
-    const similar = (STATE.data?.Pengajar || []).find(p =>
-      p.ID_Pengajar !== excludeId && p.Warna_Hex && colorDistance(hex, p.Warna_Hex) < 55
-    );
-    warn.innerHTML = similar
-      ? `<span class="text-amber-700">⚠ Warna mirip dengan ${esc(similar.Nama)}.</span>`
-      : `<span class="text-emerald-700">✓ Warna kontras & mudah dibedakan.</span>`;
-  }
-}
-
-function applyTheme(hex) {
-  const base = normalizeHex(hex || '#1d4ed8');
-  const { r, g, b } = hexToRgb(base);
-  const dark = `rgb(${Math.max(0, r - 24)}, ${Math.max(0, g - 24)}, ${Math.max(0, b - 24)})`;
-  const soft = `rgba(${r}, ${g}, ${b}, 0.09)`;
-  const border = `rgba(${r}, ${g}, ${b}, 0.25)`;
-  const root = document.documentElement;
-  root.style.setProperty('--brand', base);
-  root.style.setProperty('--brand-dark', dark);
-  root.style.setProperty('--brand-soft', soft);
-  root.style.setProperty('--brand-border', border);
-}
-
-function getLogoSrc() {
-  const st = STATE.data?.Setting || {};
-  return st.Logo_DataURL || st.Logo_URL || '';
-}
-
-function getUserAvatarSrc(u) {
-  if (!u) return '';
-  return u.Foto_DataURL || u.Foto_URL || '';
-}
-
-function applyFavicon() {
-  const src = getLogoSrc();
-  const nama = STATE.data?.Setting?.Nama_Bimbel || 'Bimbel Platinum';
-  document.title = `${nama} — Sistem Manajemen Bimbel`;
-  let link = document.getElementById('app-favicon');
-  if (!link) {
-    link = document.createElement('link');
-    link.id = 'app-favicon';
-    link.rel = 'icon';
-    document.head.appendChild(link);
-  }
-  if (src) {
-    link.type = src.startsWith('data:image/jpeg') ? 'image/jpeg' : (src.startsWith('data:image/webp') ? 'image/webp' : 'image/png');
-    link.href = src;
-  }
-}
-
-function renderLogoHTML(sizeCls = 'w-10 h-10', roundCls = 'rounded-xl') {
-  const src = getLogoSrc();
-  const nama = STATE.data?.Setting?.Nama_Bimbel || 'Bimbel Platinum';
-  const initials = nama.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'BP';
-  if (src) {
-    return `<img src="${esc(src)}" alt="Logo ${esc(nama)}" class="${sizeCls} ${roundCls} object-contain bg-white border border-slate-200 p-0.5 shrink-0" />`;
-  }
-  return `<div class="${sizeCls} ${roundCls} bg-brand text-white font-extrabold flex items-center justify-center text-sm shrink-0 shadow-xs">${esc(initials)}</div>`;
-}
-
-function renderAvatarHTML(user, sizeCls = 'w-9 h-9', textCls = 'text-xs') {
-  const src = getUserAvatarSrc(user);
-  const nm = user?.Nama_Tampil || user?.Username || 'U';
-  const init = nm.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
-  if (src) {
-    return `<img src="${esc(src)}" alt="${esc(nm)}" class="${sizeCls} rounded-full object-cover border border-slate-200 shrink-0" />`;
-  }
-  return `<div class="${sizeCls} rounded-full bg-brand-soft text-brand font-extrabold flex items-center justify-center ${textCls} border border-brand-soft shrink-0">${esc(init)}</div>`;
-}
-
-/**
- * =========================================================================
- * 3. KONFIGURASI PROGRAM, DASHBOARD & KELOMPOK + MAPEL PER MURID
- * =========================================================================
- */
-function getDefaultProgramConfig() {
-  const tiers = { '1': 20000, '2': 25000, '3': 30000, '4': 35000, '5': 40000, '6': 45000, '7': 50000, '8': 50000, '9+': 50000 };
-  return [
-    { id: 'prg_sd', name: 'Reguler SD', color: '#2563eb', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 35000, feeMode: 'tiered', flatFee: 40000, hideSiswaIfFlat: false, tiers: { ...tiers } },
-    { id: 'prg_smp', name: 'Reguler SMP', color: '#059669', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 40000, feeMode: 'tiered', flatFee: 45000, hideSiswaIfFlat: false, tiers: { ...tiers } },
-    { id: 'prg_sma', name: 'Reguler SMA', color: '#7c3aed', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 50000, feeMode: 'tiered', flatFee: 50000, hideSiswaIfFlat: false, tiers: { ...tiers } },
-    { id: 'prg_privat', name: 'Privat', color: '#d97706', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 75000, feeMode: 'flat', flatFee: 50000, hideSiswaIfFlat: true, tiers: { ...tiers } }
-  ];
-}
-
 function getProgramConfigList() {
   const raw = STATE.data?.Setting?.Program_Config;
   if (raw) {
     try {
-      const parsed = JSON.parse(raw);
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     } catch (e) {}
   }
@@ -526,45 +496,33 @@ function getProgramConfigList() {
 }
 
 function getProgramNames() {
-  return getProgramConfigList().map(p => p.name).filter(Boolean);
+  return getProgramConfigList().map(p => p.name);
 }
 
 function getProgramByName(name) {
-  const k = normKey(name);
-  if (!k) return null;
-  return getProgramConfigList().find(p => normKey(p.name) === k) || null;
+  return getProgramConfigList().find(p => normKey(p.name) === normKey(name)) || null;
 }
 
-function getDefaultDashboardConfig() {
-  return {
-    showBanner: true,
-    bannerTitle: 'Selamat Datang di Portal Bimbel',
-    bannerSubtitle: 'Pantau jadwal KBM, absensi harian, dan administrasi secara cepat.',
-    bannerStyle: 'gradient',
-    density: 'comfortable',
-    widgets: [
-      { id: 'stats', label: 'Ringkasan Statistik Utama', enabled: true },
-      { id: 'today', label: 'Jadwal Hari Ini', enabled: true },
-      { id: 'pending', label: 'Sesi Menunggu Absensi', enabled: true },
-      { id: 'quick', label: 'Akses Cepat', enabled: true }
-    ]
-  };
-}
-
-function getDashboardConfig() {
-  const def = getDefaultDashboardConfig();
-  const raw = STATE.data?.Setting?.Dashboard_Config;
-  if (!raw) return def;
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      ...def,
-      ...parsed,
-      widgets: Array.isArray(parsed.widgets) && parsed.widgets.length ? parsed.widgets : def.widgets
-    };
-  } catch (e) {
-    return def;
+function getSessionFeeOverridesMap() {
+  const raw = STATE.data?.Setting?.Session_Fee_Overrides;
+  if (raw) {
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch (e) {}
   }
+  return {};
+}
+
+function getManualFeeRows() {
+  const raw = STATE.data?.Setting?.Manual_Fee_Rows;
+  if (raw) {
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (Array.isArray(parsed)) return parsed;
+    } catch (e) {}
+  }
+  return [];
 }
 
 function getKelompokList() {
@@ -577,18 +535,18 @@ function getKelompokById(id) {
 }
 
 function getKelompokByName(name) {
-  const k = normKey(name);
-  if (!k) return null;
-  return getKelompokList().find(x => normKey(x.Nama_Kelompok) === k) || null;
+  const key = normKey(name);
+  if (!key) return null;
+  return getKelompokList().find(k => normKey(k.Nama_Kelompok) === key) || null;
 }
 
-function resolveKelompok(sesi) {
-  if (!sesi) return null;
-  if (sesi.ID_Kelompok) {
-    const byId = getKelompokById(sesi.ID_Kelompok);
+function resolveKelompok(obj) {
+  if (!obj) return null;
+  if (obj.ID_Kelompok) {
+    const byId = getKelompokById(obj.ID_Kelompok);
     if (byId) return byId;
   }
-  return getKelompokByName(sesi.Kelas_Kelompok);
+  return getKelompokByName(obj.Kelas_Kelompok || obj.Nama_Kelompok);
 }
 
 function getKelompokOfMurid(idMurid) {
@@ -596,505 +554,343 @@ function getKelompokOfMurid(idMurid) {
   return getKelompokList().filter(k => parseIdList(k.Anggota_IDs).includes(idMurid));
 }
 
-function getKelompokMapelList(klp) {
-  if (!klp) return [];
-  const fromDef = parseMapelList(klp.Daftar_Mapel);
-  const fromSched = (STATE.data?.Jadwal_Sesi || [])
-    .filter(s => (klp.ID_Kelompok && s.ID_Kelompok === klp.ID_Kelompok) || normKey(s.Kelas_Kelompok) === normKey(klp.Nama_Kelompok))
-    .map(s => s.Mapel)
-    .filter(Boolean);
-  return parseMapelList([...fromDef, ...fromSched].join(','));
-}
+// Pencocokan fleksibel singkatan mapel (Mat = Matematika, Big = B. Inggris, Fis = Fisika, dst)
+const MAPEL_ALIAS_GROUPS = [
+  ['mat', 'mtk', 'matematika', 'math', 'mat wajib', 'mat minat'],
+  ['fis', 'fisika', 'physics'],
+  ['kim', 'kimia', 'chemistry'],
+  ['bio', 'biologi', 'biology'],
+  ['big', 'bing', 'b inggris', 'bahasa inggris', 'inggris', 'english'],
+  ['bind', 'bindo', 'b indonesia', 'bahasa indonesia', 'indonesia'],
+  ['eko', 'ekonomi'],
+  ['geo', 'geografi'],
+  ['sej', 'sejarah'],
+  ['sos', 'sosiologi'],
+  ['ipa', 'sains'],
+  ['ips'],
+  ['ppkn', 'pkn'],
+  ['pu', 'penalaran umum'],
+  ['pk', 'pengetahuan kuantitatif'],
+  ['pbm', 'pemahaman bacaan'],
+  ['ppu', 'pengetahuan umum'],
+  ['lbi', 'literasi bahasa indonesia'],
+  ['lbe', 'literasi bahasa inggris'],
+  ['pm', 'penalaran matematika']
+];
 
-function parseMapelAnggotaMap(klp) {
-  if (!klp || !klp.Mapel_Anggota_JSON) return {};
+function parseKelompokMapelMap(klp) {
+  if (!klp || !klp.Mapel_Anggota) return {};
   try {
-    const obj = JSON.parse(klp.Mapel_Anggota_JSON);
-    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
-  } catch (e) {
-    return {};
-  }
-}
-
-/**
- * Mengembalikan array mapel yang diambil murid di suatu kelompok,
- * atau null jika murid mengambil SEMUA mapel di kelompok tersebut.
- */
-function getMuridMapelInKelompok(klp, idMurid) {
-  const map = parseMapelAnggotaMap(klp);
-  const arr = map[idMurid];
-  if (!Array.isArray(arr) || arr.length === 0) return null;
-  return arr;
-}
-
-/**
- * Mengecek apakah murid mengikuti mapel tertentu di suatu kelompok.
- * Jika murid belum dibatasi mapel (null / kosong), otomatis mengembalikan true.
- */
-function doesMuridTakeMapel(klp, idMurid, sessionMapel) {
-  const target = normKey(sessionMapel);
-  if (!target || !klp) return true;
-  const taken = getMuridMapelInKelompok(klp, idMurid);
-  if (!taken || taken.length === 0) return true;
-  return taken.some(m => {
-    const mk = normKey(m);
-    return mk === target || target.includes(mk) || mk.includes(target);
-  });
-}
-
-function getMembersOfKelompok(sesiOrKlp, mapelFilter = '') {
-  const muridMap = {};
-  (STATE.data?.Murid || []).forEach(m => { muridMap[m.ID_Murid] = m; });
-  const klp = sesiOrKlp?.Anggota_IDs !== undefined ? sesiOrKlp : resolveKelompok(sesiOrKlp);
-  const targetMapel = mapelFilter || (sesiOrKlp && sesiOrKlp.Mapel ? sesiOrKlp.Mapel : '');
-
-  if (klp) {
-    const list = parseIdList(klp.Anggota_IDs)
-      .map(id => muridMap[id])
-      .filter(m => m && m.Status !== 'Nonaktif');
-    const filtered = targetMapel
-      ? list.filter(m => doesMuridTakeMapel(klp, m.ID_Murid, targetMapel))
-      : list;
-    return filtered.sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
-  }
-
-  // Fallback untuk jadwal manual tanpa kelompok
-  const clsNorm = normKey(sesiOrKlp?.Kelas_Kelompok);
-  if (!clsNorm) return [];
-  return (STATE.data?.Murid || [])
-    .filter(m => m.Status !== 'Nonaktif' && normKey(m.Kelas_Kelompok) === clsNorm)
-    .sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
-}
-
-/**
- * =========================================================================
- * 4. VALIDASI BENTROK, FEE PENGAJAR & TAGIHAN MURID
- * =========================================================================
- */
-function evaluateSessionValidation(sesi, allSessions) {
-  const errors = [];
-  const warnings = [];
-  if (!sesi || sesi.Status_Sesi === 'Kosong / Libur') return { level: 'green', errors, warnings };
-
-  const sStart = timeToMin(sesi.Jam_Mulai);
-  const sEnd = timeToMin(sesi.Jam_Selesai);
-  if (sStart < 0 || sEnd < 0 || !sesi.Tanggal) return { level: 'green', errors, warnings };
-
-  const pgjMap = {};
-  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[p.ID_Pengajar] = p.Nama; });
-  const rngMap = {};
-  (STATE.data?.Ruangan || []).forEach(r => { rngMap[r.ID_Ruangan] = r; });
-
-  const others = (allSessions || []).filter(o =>
-    o.ID_Sesi !== sesi.ID_Sesi &&
-    o.Tanggal === sesi.Tanggal &&
-    o.Status_Sesi !== 'Kosong / Libur'
-  );
-
-  others.forEach(o => {
-    const oStart = timeToMin(o.Jam_Mulai);
-    const oEnd = timeToMin(o.Jam_Selesai);
-    if (oStart < 0 || oEnd < 0) return;
-    const overlap = sStart < oEnd && sEnd > oStart;
-    if (!overlap) return;
-
-    if (sesi.ID_Pengajar && o.ID_Pengajar && sesi.ID_Pengajar === o.ID_Pengajar) {
-      errors.push(`Bentrok pengajar (${pgjMap[sesi.ID_Pengajar] || sesi.ID_Pengajar}) dengan ${o.Kelas_Kelompok} (${formatTimeRange(o.Jam_Mulai, o.Jam_Selesai)})`);
-    }
-    if (sesi.ID_Ruangan && o.ID_Ruangan && sesi.ID_Ruangan === o.ID_Ruangan) {
-      errors.push(`Bentrok ruangan (${rngMap[sesi.ID_Ruangan]?.Nama_Ruang || sesi.ID_Ruangan}) dengan ${o.Kelas_Kelompok}`);
-    }
-    const sameKlp = (sesi.ID_Kelompok && o.ID_Kelompok && sesi.ID_Kelompok === o.ID_Kelompok) ||
-      (sesi.Kelas_Kelompok && normKey(sesi.Kelas_Kelompok) === normKey(o.Kelas_Kelompok));
-    if (sameKlp) {
-      errors.push(`Kelompok ${sesi.Kelas_Kelompok} bentrok dengan mapel ${o.Mapel} (${formatTimeRange(o.Jam_Mulai, o.Jam_Selesai)})`);
-    }
-  });
-
-  if (sesi.ID_Ruangan && rngMap[sesi.ID_Ruangan]) {
-    const cap = Number(rngMap[sesi.ID_Ruangan].Kapasitas || 0);
-    const memberCount = getMembersOfKelompok(sesi).length;
-    if (cap > 0 && memberCount > cap) {
-      warnings.push(`Anggota (${memberCount} siswa) melebihi kapasitas ${rngMap[sesi.ID_Ruangan].Nama_Ruang} (${cap})`);
-    }
-  }
-
-  return {
-    level: errors.length ? 'red' : (warnings.length ? 'yellow' : 'green'),
-    errors,
-    warnings
-  };
-}
-
-function getSessionFeeOverridesMap() {
-  const raw = STATE.data?.Setting?.Session_Fee_Overrides;
-  if (!raw) return {};
-  try {
-    const obj = JSON.parse(raw);
+    const obj = typeof klp.Mapel_Anggota === 'string' ? JSON.parse(klp.Mapel_Anggota) : klp.Mapel_Anggota;
     return obj && typeof obj === 'object' ? obj : {};
   } catch (e) {
     return {};
   }
 }
 
-function getManualFeeRows() {
-  const raw = STATE.data?.Setting?.Manual_Fee_Rows;
-  if (!raw) return [];
-  try {
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr : [];
-  } catch (e) {
-    return [];
-  }
+function getStudentMapelInKelompok(klp, idMurid) {
+  const mp = parseKelompokMapelMap(klp);
+  return String(mp[idMurid] || '').trim();
 }
 
-function calculateSessionFee(sesi) {
-  const overrides = getSessionFeeOverridesMap();
-  const ov = overrides[sesi.ID_Sesi];
-  const prg = getProgramByName(sesi.Kategori);
+function normMapelToken(str) {
+  return String(str || '').toLowerCase().replace(/[._\-/]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
 
-  const muridMap = {};
-  (STATE.data?.Murid || []).forEach(m => { muridMap[m.ID_Murid] = m.Nama; });
+function matchSingleMapel(allowedToken, sesiMapelNorm) {
+  const a = normMapelToken(allowedToken);
+  if (!a || !sesiMapelNorm) return false;
+  if (a === sesiMapelNorm) return true;
+  if (a.length >= 3 && (sesiMapelNorm.includes(a) || a.includes(sesiMapelNorm))) return true;
+  for (const grp of MAPEL_ALIAS_GROUPS) {
+    const aIn = grp.some(g => a === g || (g.length >= 3 && a.includes(g)));
+    const sIn = grp.some(g => sesiMapelNorm === g || (g.length >= 3 && sesiMapelNorm.includes(g)));
+    if (aIn && sIn) return true;
+  }
+  return false;
+}
 
-  const sAbs = (STATE.data?.Absensi || []).filter(a => a.ID_Sesi === sesi.ID_Sesi);
-  const hadirList = sAbs.filter(a => a.Status_Absen === 'Hadir');
-  const count = hadirList.length > 0 ? hadirList.length : sAbs.length;
-  const siswaNames = hadirList.map(a => muridMap[a.ID_Murid] || a.ID_Murid);
+function studentTakesMapel(klp, idMurid, sesiMapel) {
+  if (!klp || !sesiMapel) return true;
+  const raw = getStudentMapelInKelompok(klp, idMurid);
+  if (!raw) return true; // Kosong = murid mengambil semua mapel di kelompok ini
+  const allowed = raw.split(/[,;+&]+/).map(s => s.trim()).filter(Boolean);
+  if (allowed.length === 0) return true;
+  const sesiNorm = normMapelToken(sesiMapel);
+  return allowed.some(tok => matchSingleMapel(tok, sesiNorm));
+}
 
-  let autoFee = 0;
-  let displaySiswa = count;
+function getMembersOfKelompok(kelompokOrSesi, { ignoreMapelFilter = false } = {}) {
+  const murids = (STATE.data?.Murid || []).filter(m => m.Status === 'Aktif');
+  const klp = (kelompokOrSesi && kelompokOrSesi.Anggota_IDs !== undefined)
+    ? kelompokOrSesi
+    : resolveKelompok(kelompokOrSesi);
+  const sesiMapel = (!ignoreMapelFilter && kelompokOrSesi && kelompokOrSesi.Mapel) ? String(kelompokOrSesi.Mapel) : '';
 
-  if (prg && prg.feeMode === 'flat') {
-    autoFee = Number(prg.flatFee || 0);
-    if (prg.hideSiswaIfFlat) displaySiswa = '';
-  } else if (prg && prg.tiers) {
-    const key = count >= 9 ? '9+' : String(Math.max(1, count));
-    autoFee = Number(prg.tiers[key] ?? prg.flatFee ?? 0);
-  } else {
-    autoFee = 35000;
+  if (klp) {
+    const idSet = new Set(parseIdList(klp.Anggota_IDs));
+    return murids.filter(m => idSet.has(m.ID_Murid) && (!sesiMapel || studentTakesMapel(klp, m.ID_Murid, sesiMapel)));
   }
 
-  if (ov) {
-    return {
-      fee: Number(ov.fee ?? autoFee),
-      mapelLabel: ov.mapel !== undefined && ov.mapel !== '' ? ov.mapel : (sesi.Mapel || '-'),
-      displaySiswa: ov.siswa !== undefined ? ov.siswa : displaySiswa,
-      siswaNames,
-      isOverride: true
-    };
-  }
+  const key = normKey(kelompokOrSesi?.Kelas_Kelompok || kelompokOrSesi?.Nama_Kelompok || '');
+  if (!key) return [];
+  return murids.filter(m => normKey(m.Kelas_Kelompok) === key);
+}
 
-  return {
-    fee: autoFee,
-    mapelLabel: sesi.Mapel || '-',
-    displaySiswa,
-    siswaNames,
-    isOverride: false
+/**
+ * =========================================================================
+ * HELPER WARNA TEMA, FAVICON & REKOMENDASI WARNA PENGAJAR
+ * =========================================================================
+ */
+function hexToRgb(hex) {
+  const c = String(hex || '#1d4ed8').replace('#', '');
+  return { r: parseInt(c.substr(0, 2), 16) || 29, g: parseInt(c.substr(2, 2), 16) || 78, b: parseInt(c.substr(4, 2), 16) || 216 };
+}
+
+function shadeHex(hex, percent) {
+  const { r, g, b } = hexToRgb(hex);
+  const t = percent < 0 ? 0 : 255;
+  const p = Math.abs(percent);
+  const R = Math.round((t - r) * p) + r;
+  const G = Math.round((t - g) * p) + g;
+  const B = Math.round((t - b) * p) + b;
+  return '#' + [R, G, B].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+
+function normalizeHex(hex) {
+  let c = String(hex || '').trim().toLowerCase().replace('#', '');
+  if (c.length === 3) c = c.split('').map(ch => ch + ch).join('');
+  return /^[0-9a-f]{6}$/.test(c) ? '#' + c : '#2563eb';
+}
+
+function hslToHex(h, s, l) {
+  s /= 100; l /= 100;
+  const a = s * Math.min(l, 1 - l);
+  const f = n => {
+    const k = (n + h / 30) % 12;
+    const c = l - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
+    return Math.round(255 * c).toString(16).padStart(2, '0');
   };
+  return `#${f(0)}${f(8)}${f(4)}`;
 }
 
-function getTeacherFeeData(ym, idPengajarFilter = '') {
-  const pgjList = (STATE.data?.Pengajar || [])
-    .filter(p => !idPengajarFilter || p.ID_Pengajar === idPengajarFilter)
-    .sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
-
-  const manualAll = getManualFeeRows();
-
-  return pgjList.map(p => {
-    const sessions = (STATE.data?.Jadwal_Sesi || [])
-      .filter(s => s.ID_Pengajar === p.ID_Pengajar && s.Status_Sesi === 'Selesai' && String(s.Tanggal || '').startsWith(ym))
-      .sort((a, b) => (a.Tanggal + a.Jam_Mulai).localeCompare(b.Tanggal + b.Jam_Mulai));
-
-    const details = sessions.map(s => ({ sesi: s, calc: calculateSessionFee(s) }));
-    const manualRows = manualAll.filter(r => r.bulan === ym && r.idPengajar === p.ID_Pengajar);
-
-    // Grouping gaya Tabel Platinum (Kelas + Mapel + Jml Siswa + Fee sama digabung)
-    const grouped = new Map();
-    details.forEach(d => {
-      const k = `${normKey(d.sesi.Kelas_Kelompok)}||${normKey(d.calc.mapelLabel)}||${d.calc.displaySiswa}||${d.calc.fee}`;
-      if (!grouped.has(k)) {
-        grouped.set(k, {
-          kelas: d.sesi.Kelas_Kelompok,
-          mapel: d.calc.mapelLabel,
-          jmlSiswa: d.calc.displaySiswa,
-          jmlPertemuan: 0,
-          fee: d.calc.fee,
-          total: 0
-        });
-      }
-      const g = grouped.get(k);
-      g.jmlPertemuan++;
-      g.total += d.calc.fee;
-    });
-
-    const platinumRows = Array.from(grouped.values()).sort((a, b) => compareKelasNatural(a.kelas, b.kelas));
-    manualRows.forEach(mr => {
-      const jp = Number(mr.jmlPertemuan || 1);
-      const fp = Number(mr.fee || 0);
-      platinumRows.push({
-        kelas: mr.kelas,
-        mapel: mr.mapel || '-',
-        jmlSiswa: mr.jmlSiswa ?? '',
-        jmlPertemuan: jp,
-        fee: fp,
-        total: jp * fp,
-        isManual: true
-      });
-    });
-
-    const totalPertemuan = platinumRows.reduce((s, r) => s + Number(r.jmlPertemuan || 0), 0);
-    const totalFee = platinumRows.reduce((s, r) => s + Number(r.total || 0), 0);
-
-    return { pengajar: p, details, manualRows, platinumRows, totalPertemuan, totalFee };
-  });
-}
-
-function calculateStudentBills(ym) {
-  const absMonth = (STATE.data?.Absensi || []).filter(a => String(a.Tanggal || '').startsWith(ym));
-  const payMonth = (STATE.data?.Pembayaran || []).filter(p => String(p.Bulan || '') === ym);
-  const payByMurid = {};
-  payMonth.forEach(p => { payByMurid[p.ID_Murid] = p; });
-
-  const murids = STATE.data?.Murid || [];
-  const results = [];
-
-  murids.forEach(m => {
-    const groups = getKelompokOfMurid(m.ID_Murid);
-    const mAbs = absMonth.filter(a => a.ID_Murid === m.ID_Murid);
-    const payRecord = payByMurid[m.ID_Murid] || null;
-
-    const billableAbs = mAbs.filter(a => BILLABLE_STATUSES.includes(a.Status_Absen));
-    const jmlTertagih = billableAbs.length;
-    const totalPerPertemuan = billableAbs.reduce((s, a) => s + Number(a.Nominal_Tagihan || 0), 0);
-
-    const basePaket = m.Status === 'Aktif' && m.Skema_Biaya === 'Paket Bulanan' ? Number(m.Tarif_Default || 0) : 0;
-    const paketGroups = m.Status === 'Aktif'
-      ? groups.filter(g => g.Status !== 'Nonaktif' && g.Skema_Biaya_Kelompok === 'Paket Bulanan')
-      : [];
-    const totalPaketKelompok = paketGroups.reduce((s, g) => s + Number(g.Tarif_Kelompok || 0), 0);
-
-    const hasPaket = basePaket > 0 || totalPaketKelompok > 0;
-    const autoTotal = basePaket + totalPaketKelompok + totalPerPertemuan;
-
-    // Skip murid nonaktif yang tidak punya aktivitas & tidak punya record bayar bulan ini
-    if (m.Status !== 'Aktif' && jmlTertagih === 0 && !payRecord) return;
-
-    const total = (hasPaket && payRecord && payRecord.Total_Tagihan !== '' && payRecord.Total_Tagihan !== undefined)
-      ? Number(payRecord.Total_Tagihan)
-      : autoTotal;
-    const dibayar = payRecord ? Number(payRecord.Sudah_Dibayar || 0) : 0;
-    const sisa = Math.max(0, total - dibayar);
-    const status = (total === 0 && !payRecord) ? 'Belum' : (dibayar >= total && total > 0 ? 'Lunas' : (dibayar > 0 ? 'DP' : 'Belum'));
-
-    results.push({
-      murid: m,
-      groups,
-      mAbs,
-      jmlTertagih,
-      basePaket,
-      paketGroups,
-      totalPaketKelompok,
-      totalPerPertemuan,
-      hasPaket,
-      autoTotal,
-      total,
-      dibayar,
-      sisa,
-      status,
-      payRecord
-    });
-  });
-
-  return results;
-}
-
-/**
- * =========================================================================
- * 5. KOMUNIKASI API, CACHE & UPDATE MEMORI INSTAN
- * =========================================================================
- */
-function saveDataCache() {
-  if (!STATE.data || STATE.isPublicMode) return;
-  try {
-    localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify({
-      ts: Date.now(),
-      role: STATE.user?.Role || '',
-      data: STATE.data
-    }));
-  } catch (e) {}
-}
-
-function loadDataCache(expectedRole) {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_CACHE);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.data || parsed.role !== expectedRole) return null;
-    return parsed.data;
-  } catch (e) {
-    return null;
-  }
-}
-
-function patchLocalTableRow(sheet, idCol, row) {
-  if (!STATE.data || !row) return;
-  if (!Array.isArray(STATE.data[sheet])) STATE.data[sheet] = [];
-  const idx = STATE.data[sheet].findIndex(r => String(r[idCol]) === String(row[idCol]));
-  if (idx >= 0) STATE.data[sheet][idx] = row;
-  else STATE.data[sheet].push(row);
-  saveDataCache();
-}
-
-function removeLocalTableRow(sheet, idCol, id) {
-  if (!STATE.data || !Array.isArray(STATE.data[sheet])) return;
-  STATE.data[sheet] = STATE.data[sheet].filter(r => String(r[idCol]) !== String(id));
-  saveDataCache();
-}
-
-async function apiPost(action, payload = {}, { silent = false, loadingText = 'Menyimpan...' } = {}) {
-  if (!GAS_URL || GAS_URL.includes('PASTE_DEPLOYMENT_ID')) {
-    throw new Error('GAS_URL di app-core.js belum diisi dengan URL Web App Apps Script Anda.');
-  }
-  if (!silent && typeof showLoading === 'function') showLoading(true, loadingText);
-  try {
-    const resp = await fetch(GAS_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action, payload })
-    });
-    const text = await resp.text();
-    let json;
-    try {
-      json = JSON.parse(text);
-    } catch (e) {
-      throw new Error('Respons server bukan JSON. Pastikan Web App Apps Script sudah di-deploy dengan akses Anyone.');
-    }
-    if (!json.ok) throw new Error(json.error || 'Terjadi kesalahan pada server.');
-    return json.data;
-  } finally {
-    if (!silent && typeof showLoading === 'function') showLoading(false);
-  }
-}
-
-async function refreshData({ silent = false, fresh = false } = {}) {
-  if (!STATE.user) return null;
-  const data = await apiPost(
-    'getAllData',
-    { role: STATE.user.Role, idPengajar: STATE.user.ID_Pengajar, fresh },
-    { silent, loadingText: 'Menyinkronkan data...' }
+function colorDistance(hex1, hex2) {
+  const a = hexToRgb(normalizeHex(hex1));
+  const b = hexToRgb(normalizeHex(hex2));
+  const rMean = (a.r + b.r) / 2;
+  const dr = a.r - b.r, dg = a.g - b.g, db = a.b - b.b;
+  return Math.sqrt(
+    (2 + rMean / 256) * dr * dr +
+    4 * dg * dg +
+    (2 + (255 - rMean) / 256) * db * db
   );
-  STATE.data = data;
-  STATE.lastSyncAt = new Date();
-  saveDataCache();
-  applyTheme(STATE.data?.Setting?.Theme_Color);
-  applyFavicon();
+}
 
-  // Sinkronkan profil user aktif jika diupdate
-  if (STATE.user.Role === 'Admin' && Array.isArray(STATE.data.Users)) {
-    const freshU = STATE.data.Users.find(u => u.ID_User === STATE.user.ID_User);
-    if (freshU) {
-      STATE.user = { ...STATE.user, ...freshU };
-      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(STATE.user));
+function updateAppFavicon() {
+  let link = document.getElementById('app-favicon') || document.querySelector("link[rel~='icon']");
+  if (!link) {
+    link = document.createElement('link');
+    link.id = 'app-favicon';
+    link.rel = 'icon';
+    document.head.appendChild(link);
+  }
+  const s = STATE.data?.Setting || {};
+  const src = s.Logo_Data || s.Logo_URL || (s.Logo_File_ID ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(s.Logo_File_ID)}&sz=w128` : '');
+  if (src) {
+    link.type = src.startsWith('data:image/jpeg') ? 'image/jpeg' : 'image/png';
+    link.href = src;
+    return;
+  }
+  const color = encodeURIComponent(s.Theme_Color || '#1d4ed8');
+  const nama = s.Nama_Bimbel || 'Bimbel Platinum';
+  const initials = encodeURIComponent(nama.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || 'BP');
+  link.type = 'image/svg+xml';
+  link.href = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='${color}'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='800' font-size='26'%3E${initials}%3C/text%3E%3C/svg%3E`;
+}
+
+function applyTheme(hex) {
+  const brand = hex && hex.startsWith('#') ? hex : '#1d4ed8';
+  const root = document.documentElement;
+  root.style.setProperty('--brand', brand);
+  root.style.setProperty('--brand-dark', shadeHex(brand, -0.18));
+  root.style.setProperty('--brand-soft', shadeHex(brand, 0.9));
+  root.style.setProperty('--brand-border', shadeHex(brand, 0.72));
+  updateAppFavicon();
+}
+
+function getContrastColor(hex) {
+  if (!hex || !hex.startsWith('#')) return '#0f172a';
+  const { r, g, b } = hexToRgb(hex);
+  return (((r * 299) + (g * 587) + (b * 114)) / 1000) >= 135 ? '#0f172a' : '#ffffff';
+}
+
+function getRecommendedTeacherColors(excludePengajarId = '', count = 8) {
+  const others = (STATE.data?.Pengajar || []).filter(p => p.ID_Pengajar !== excludePengajarId && p.Warna_Hex);
+  const usedSet = new Set(others.map(p => normalizeHex(p.Warna_Hex)));
+
+  let pool = TEACHER_COLOR_PALETTE.filter(c => !usedSet.has(normalizeHex(c.hex)));
+  if (pool.length < count) {
+    for (let i = 0; i < 36 && pool.length < count + 4; i++) {
+      const hue = (i * 137.508) % 360;
+      const hex = hslToHex(hue, 72, i % 2 === 0 ? 44 : 62);
+      if (!usedSet.has(hex) && !pool.some(c => normalizeHex(c.hex) === hex)) {
+        pool.push({ hex, name: `Warna #${i + 1}` });
+      }
     }
   }
-  return data;
+
+  const refColors = ['#e2e8f0', ...others.map(p => normalizeHex(p.Warna_Hex))];
+  const picked = [];
+
+  if (others.length === 0 && pool.length > 0) {
+    const first = pool.shift();
+    picked.push(first);
+    refColors.push(normalizeHex(first.hex));
+  }
+
+  while (picked.length < count && pool.length > 0) {
+    let bestIdx = 0;
+    let bestScore = -1;
+    pool.forEach((cand, idx) => {
+      const minDist = Math.min(...refColors.map(r => colorDistance(cand.hex, r)));
+      if (minDist > bestScore) { bestScore = minDist; bestIdx = idx; }
+    });
+    const chosen = pool.splice(bestIdx, 1)[0];
+    picked.push(chosen);
+    refColors.push(normalizeHex(chosen.hex));
+  }
+  return picked;
 }
 
-/**
- * Memastikan logo tersedia sebagai Data URL inline sebelum export PNG/PDF
- * sehingga html2canvas 100% bebas blokir CORS Google Drive.
- */
-async function ensureLogoDataUrlReady() {
-  const st = STATE.data?.Setting;
-  if (!st) return '';
-  if (st.Logo_DataURL) return st.Logo_DataURL;
-  if (!st.Logo_File_ID) return '';
-  try {
-    const res = await apiPost('getLogoDataUrl', {}, { silent: true });
-    if (res && res.dataUrl) {
-      st.Logo_DataURL = res.dataUrl;
-      saveDataCache();
-      applyFavicon();
-      return res.dataUrl;
+function findColorConflict(hex, excludePengajarId = '') {
+  const norm = normalizeHex(hex);
+  const others = (STATE.data?.Pengajar || []).filter(p => p.ID_Pengajar !== excludePengajarId && p.Warna_Hex);
+
+  const exact = others.find(p => normalizeHex(p.Warna_Hex) === norm);
+  if (exact) return { level: 'error', msg: `Sudah dipakai oleh ${exact.Nama}.` };
+
+  let closest = null, minDist = Infinity;
+  others.forEach(p => {
+    const d = colorDistance(norm, p.Warna_Hex);
+    if (d < minDist) { minDist = d; closest = p; }
+  });
+  if (closest && minDist < 85) {
+    return { level: 'warning', msg: `Mirip dengan warna ${closest.Nama}.` };
+  }
+  if (colorDistance(norm, '#e2e8f0') < 80) {
+    return { level: 'warning', msg: 'Terlalu mirip dengan warna sesi Kosong/Libur.' };
+  }
+  return { level: 'ok', msg: 'Warna unik & kontras jelas dengan pengajar lain.' };
+}
+
+function renderColorPickerBlock(prefix, currentHex, excludePengajarId = '', label = 'Warna di Jadwal') {
+  const cur = normalizeHex(currentHex);
+  const recs = getRecommendedTeacherColors(excludePengajarId, 8);
+  const fg = getContrastColor(cur);
+
+  return `
+    <div class="space-y-2">
+      <label class="block text-xs font-semibold text-slate-600">${esc(label)}</label>
+      <div class="flex items-center gap-2.5">
+        <input type="color" id="${prefix}-color-input" name="Warna_Hex" value="${cur}"
+          oninput="updateColorPickerUI('${prefix}', this.value, '${esc(excludePengajarId)}')"
+          class="w-12 h-10 p-1 rounded-xl border border-slate-300 cursor-pointer shrink-0" />
+        <div id="${prefix}-color-preview" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-center text-xs font-bold leading-tight"
+          style="background:${cur}; color:${fg};">
+          Matematika • ${esc(formatTimeRange('14:30', '16:00'))} <span class="opacity-80 font-mono font-normal">(${cur})</span>
+        </div>
+      </div>
+      <div id="${prefix}-color-status" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg"></div>
+      <div>
+        <p class="text-[11px] font-semibold text-slate-500 mb-1.5">Rekomendasi belum dipakai (urutan paling kontras):</p>
+        <div class="flex flex-wrap gap-1.5">
+          ${recs.map((c, idx) => `
+            <button type="button" data-rec-swatch="${prefix}" data-hex="${c.hex}"
+              onclick="pickRecommendedColor('${prefix}', '${c.hex}', '${esc(excludePengajarId)}')"
+              title="${esc(c.name)} (${c.hex})${idx === 0 ? ' — Paling Kontras' : ''}"
+              class="w-8 h-8 rounded-lg border-2 transition flex items-center justify-center text-[10px] font-extrabold ${normalizeHex(c.hex) === cur ? 'border-slate-900 scale-110 shadow-sm' : 'border-white shadow-xs'}"
+              style="background:${c.hex}; color:${getContrastColor(c.hex)};">
+              ${idx === 0 ? '★' : ''}
+            </button>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function pickRecommendedColor(prefix, hex, excludePengajarId = '') {
+  const inp = document.getElementById(`${prefix}-color-input`);
+  if (inp) inp.value = normalizeHex(hex);
+  updateColorPickerUI(prefix, hex, excludePengajarId);
+}
+
+function updateColorPickerUI(prefix, hex, excludePengajarId = '') {
+  const cur = normalizeHex(hex);
+  const fg = getContrastColor(cur);
+
+  const prev = document.getElementById(`${prefix}-color-preview`);
+  if (prev) {
+    prev.style.background = cur;
+    prev.style.color = fg;
+    prev.innerHTML = `Matematika • ${esc(formatTimeRange('14:30', '16:00'))} <span class="opacity-80 font-mono font-normal">(${cur})</span>`;
+  }
+
+  document.querySelectorAll(`[data-rec-swatch="${prefix}"]`).forEach(btn => {
+    const active = normalizeHex(btn.dataset.hex) === cur;
+    btn.classList.toggle('border-slate-900', active);
+    btn.classList.toggle('scale-110', active);
+    btn.classList.toggle('border-white', !active);
+  });
+
+  const st = document.getElementById(`${prefix}-color-status`);
+  if (st) {
+    const cf = findColorConflict(cur, excludePengajarId);
+    if (cf.level === 'error') {
+      st.className = 'text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200';
+      st.textContent = '⚠ ' + cf.msg;
+    } else if (cf.level === 'warning') {
+      st.className = 'text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200';
+      st.textContent = '⚠ ' + cf.msg;
+    } else {
+      st.className = 'text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200';
+      st.textContent = '✓ ' + cf.msg;
     }
-  } catch (e) {}
-  return '';
+  }
 }
 
 /**
  * =========================================================================
- * 6. KOMPRESI FOTO ADAPTIF & EXPORT (PNG, PDF, CSV, CLIPBOARD)
+ * HELPER GAMBAR GOOGLE DRIVE (KOMPRESI, ANTI-CORS EXPORT, LOGO & AVATAR)
  * =========================================================================
  */
-function compressImageFile(file, {
-  maxSize = 320,
-  quality = 0.84,
-  keepPng = false,
-  maxBase64Chars = 38000
-} = {}) {
+function compressImageFile(file, { maxSize = 320, quality = 0.82, keepPng = false } = {}) {
   return new Promise((resolve, reject) => {
-    if (!file || !file.type.startsWith('image/')) {
-      return reject(new Error('File yang dipilih harus berupa gambar.'));
-    }
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('Gambar tidak valid atau rusak.'));
+      img.onerror = () => reject(new Error('File bukan gambar yang valid.'));
       img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        const origW = img.naturalWidth || img.width;
-        const origH = img.naturalHeight || img.height;
-
-        const renderAttempt = (limitDim, mime, q) => {
-          const scale = Math.min(1, limitDim / Math.max(origW, origH));
-          const w = Math.max(16, Math.round(origW * scale));
-          const h = Math.max(16, Math.round(origH * scale));
-          canvas.width = w;
-          canvas.height = h;
-          ctx.clearRect(0, 0, w, h);
-          if (mime === 'image/jpeg') {
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, w, h);
-          }
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, 0, 0, w, h);
-          return { dataUrl: canvas.toDataURL(mime, q), w, h, mime };
-        };
-
-        let dim = maxSize;
-        let q = quality;
-        let mime = keepPng ? 'image/png' : 'image/jpeg';
-        let attempt = renderAttempt(dim, mime, q);
-
-        // Turunkan resolusi/kualitas otomatis jika ukuran masih terlalu besar
-        let guard = 0;
-        while (attempt.dataUrl.length > maxBase64Chars && guard < 8) {
-          guard++;
-          if (mime === 'image/png') {
-            dim = Math.max(96, Math.round(dim * 0.78));
-            // Jika PNG masih sangat besar di percobaan ke-4, beralih ke WebP transparan
-            if (guard === 4) mime = 'image/webp';
-          } else {
-            if (q > 0.48) q = Number((q - 0.12).toFixed(2));
-            else dim = Math.max(96, Math.round(dim * 0.8));
-          }
-          attempt = renderAttempt(dim, mime, q);
+        let w = img.width, h = img.height;
+        if (w > maxSize || h > maxSize) {
+          if (w >= h) { h = Math.round((h * maxSize) / w); w = maxSize; }
+          else { w = Math.round((w * maxSize) / h); h = maxSize; }
         }
-
-        const ext = attempt.mime === 'image/png' ? 'png' : (attempt.mime === 'image/webp' ? 'webp' : 'jpg');
-        const baseName = String(file.name || 'image').replace(/\.[^.]+$/, '');
-        resolve({
-          dataUrl: attempt.dataUrl,
-          base64Data: attempt.dataUrl.split(',')[1] || '',
-          mimeType: attempt.mime,
-          fileName: `${baseName}.${ext}`,
-          width: attempt.w,
-          height: attempt.h,
-          sizeKB: Math.round((attempt.dataUrl.length * 0.75) / 1024)
-        });
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const isPng = keepPng && file.type === 'image/png';
+        let mimeType = isPng ? 'image/png' : 'image/jpeg';
+        let dataUrl = canvas.toDataURL(mimeType, isPng ? undefined : quality);
+        // Jika PNG terlalu besar (> 45KB), kompres ulang ke JPEG agar muat di cache & sel Sheet
+        if (isPng && dataUrl.length > 45000) {
+          mimeType = 'image/jpeg';
+          dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        }
+        const base64Data = dataUrl.split(',')[1];
+        resolve({ dataUrl, base64Data, mimeType, fileName: file.name || (mimeType === 'image/png' ? 'logo.png' : 'photo.jpg') });
       };
       img.src = reader.result;
     };
@@ -1102,129 +898,398 @@ function compressImageFile(file, {
   });
 }
 
-function copyText(text, successMsg = 'Berhasil disalin!') {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text)
-      .then(() => showToast(successMsg))
-      .catch(() => fallbackCopyText(text, successMsg));
-  } else {
-    fallbackCopyText(text, successMsg);
+function handleDriveImgError(imgEl, fileId) {
+  const step = Number(imgEl.dataset.retry || 0);
+  if (fileId && step === 0) {
+    imgEl.dataset.retry = '1';
+    imgEl.src = `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`;
+    return;
   }
+  imgEl.style.display = 'none';
+  const fb = imgEl.nextElementSibling;
+  if (fb) fb.style.display = 'flex';
 }
 
-function fallbackCopyText(text, successMsg) {
+function renderLogoHTML(sizeClass = 'w-10 h-10', roundedClass = 'rounded-xl') {
+  // Prioritaskan Logo_Data (Base64) agar instan & 100% muncul saat ekspor PNG/PDF tanpa blokir CORS
+  const logoData = STATE.data?.Setting?.Logo_Data || '';
+  const logoUrl = STATE.data?.Setting?.Logo_URL || '';
+  const fileId = STATE.data?.Setting?.Logo_File_ID || '';
+  const nama = STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM';
+  const initials = nama.split(' ').map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || 'BP';
+  const src = logoData || logoUrl || (fileId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w600` : '');
+  if (src) {
+    const isData = src.startsWith('data:');
+    return `<div class="relative inline-flex ${sizeClass} shrink-0">
+      <img src="${esc(src)}" ${isData ? '' : 'referrerpolicy="no-referrer" crossorigin="anonymous"'} alt="Logo" data-retry="0" onerror="handleDriveImgError(this, '${esc(fileId)}')" class="${sizeClass} ${roundedClass} object-contain bg-white p-0.5 border border-slate-200 shadow-xs shrink-0" />
+      <div style="display:none" class="${sizeClass} ${roundedClass} bg-brand text-white items-center justify-center font-extrabold shadow-xs shrink-0">${esc(initials)}</div>
+    </div>`;
+  }
+  return `<div class="${sizeClass} ${roundedClass} bg-brand text-white flex items-center justify-center font-extrabold shadow-xs shrink-0">${esc(initials)}</div>`;
+}
+
+function renderAvatarHTML(userObj, sizeClass = 'w-9 h-9', textClass = 'text-xs') {
+  const u = userObj || STATE.user || {};
+  const fotoUrl = u.Foto_URL || '';
+  const fileId = u.Foto_File_ID || '';
+  const name = u.Nama_Tampil || u.Nama || u.Username || 'U';
+  const initials = name.split(' ').map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || 'U';
+  const src = fotoUrl || (fileId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w400` : '');
+  if (src) {
+    return `<div class="relative inline-flex ${sizeClass} shrink-0">
+      <img src="${esc(src)}" referrerpolicy="no-referrer" alt="${esc(name)}" data-retry="0" onerror="handleDriveImgError(this, '${esc(fileId)}')" class="${sizeClass} rounded-full object-cover border border-white/40 shadow-xs shrink-0" />
+      <div style="display:none" class="${sizeClass} rounded-full bg-brand text-white items-center justify-center font-bold ${textClass} shrink-0">${esc(initials)}</div>
+    </div>`;
+  }
+  return `<div class="${sizeClass} rounded-full bg-brand/90 text-white flex items-center justify-center font-bold ${textClass} border border-white/20 shrink-0">${esc(initials)}</div>`;
+}
+
+/**
+ * =========================================================================
+ * UI HELPERS: LOADING, TOAST, MODAL INSTAN, CONFIRM, COPY, EXPORT CSV/PNG/PDF
+ * =========================================================================
+ */
+function showLoading(show, text = 'Menyinkronkan data...') {
+  const el = document.getElementById('loading-overlay');
+  if (!el) return;
+  document.getElementById('loading-text').textContent = text;
+  el.classList.toggle('hidden', !show);
+  el.classList.toggle('flex', show);
+}
+
+function showToast(msg, type = 'success') {
+  const root = document.getElementById('toast-root');
+  if (!root) return;
+  const colors = {
+    success: 'bg-emerald-600 text-white',
+    error: 'bg-rose-600 text-white',
+    warning: 'bg-amber-500 text-white',
+    info: 'bg-slate-800 text-white'
+  };
+  const toast = document.createElement('div');
+  toast.className = `pointer-events-auto rounded-xl shadow-lg px-4 py-3 text-sm font-medium flex items-center justify-between gap-3 ${colors[type] || colors.info}`;
+  toast.innerHTML = `<span>${esc(msg)}</span><button onclick="this.parentElement.remove()" class="opacity-80 hover:opacity-100 font-bold text-lg leading-none">&times;</button>`;
+  root.appendChild(toast);
+  setTimeout(() => { if (toast.parentElement) toast.remove(); }, 3400);
+}
+
+function openModal(html, maxWidth = 'max-w-2xl') {
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `<div class="bg-white rounded-t-3xl md:rounded-2xl shadow-2xl w-full ${maxWidth} max-h-[92vh] md:max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 animate-[fadeIn_0.1s_ease]">${html}</div>`;
+  root.classList.remove('hidden');
+  root.classList.add('flex');
+  requestAnimationFrame(() => {
+    if (window.lucide) lucide.createIcons();
+  });
+}
+
+function closeModal() {
+  const root = document.getElementById('modal-root');
+  root.classList.add('hidden');
+  root.classList.remove('flex');
+  root.innerHTML = '';
+}
+
+function openConfirmModal(title, message, onConfirm, confirmText = 'Ya, Lanjutkan', btnClass = 'bg-rose-600 hover:bg-rose-700') {
+  window.__confirmAction = () => { closeModal(); onConfirm(); };
+  openModal(`
+    <div class="p-6">
+      <h3 class="text-lg font-bold text-slate-900 mb-2">${esc(title)}</h3>
+      <p class="text-sm text-slate-600 mb-6">${esc(message)}</p>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50">Batal</button>
+        <button onclick="window.__confirmAction()" class="px-4 py-2.5 rounded-xl text-white text-sm font-semibold ${btnClass}">${esc(confirmText)}</button>
+      </div>
+    </div>
+  `, 'max-w-md');
+}
+
+function copyText(text, successMsg = 'Berhasil disalin!') {
   const ta = document.createElement('textarea');
   ta.value = text;
   ta.style.position = 'fixed';
   ta.style.opacity = '0';
   document.body.appendChild(ta);
   ta.select();
-  try {
-    document.execCommand('copy');
-    showToast(successMsg);
-  } catch (e) {
-    showToast('Gagal menyalin teks.', 'error');
-  } finally {
-    ta.remove();
-  }
+  try { document.execCommand('copy'); showToast(successMsg, 'success'); }
+  catch (e) { showToast('Gagal menyalin otomatis.', 'warning'); }
+  document.body.removeChild(ta);
 }
 
 function exportCSV(filename, headers, rows) {
-  const escCell = (v) => {
-    const s = String(v ?? '');
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const lines = [headers.map(escCell).join(',')];
-  rows.forEach(r => lines.push(r.map(escCell).join(',')));
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const csvRows = [headers.join(',')];
+  rows.forEach(r => csvRows.push(r.map(v => `"${String(v === undefined || v === null ? '' : v).replace(/"/g, '""')}"`).join(',')));
+  const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-  showToast(`File ${filename} berhasil diunduh!`);
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
+  showToast('File CSV berhasil diunduh!', 'success');
 }
 
-async function renderOffscreenToCanvas(html, width = 1200) {
-  if (typeof html2canvas !== 'function') {
-    throw new Error('Library html2canvas belum termuat.');
-  }
-  await ensureLogoDataUrlReady();
+async function renderOffscreenToCanvas(htmlContent, fixedWidthPx = 1280) {
+  const host = document.getElementById('export-offscreen-host');
+  host.innerHTML = `<div style="width:${fixedWidthPx}px; background:#ffffff; padding:24px; box-sizing:border-box;">${htmlContent}</div>`;
+  const target = host.firstElementChild;
 
-  const host = document.createElement('div');
-  host.style.position = 'fixed';
-  host.style.left = '-99999px';
-  host.style.top = '0';
-  host.style.width = `${width}px`;
-  host.style.background = '#ffffff';
-  host.style.padding = '24px';
-  host.style.zIndex = '-1';
-  host.innerHTML = html;
-  document.body.appendChild(host);
-
-  try {
-    // Tunggu seluruh gambar (termasuk logo Base64) selesai decode
-    const imgs = Array.from(host.querySelectorAll('img'));
-    await Promise.all(imgs.map(img => {
-      if (img.complete && img.naturalWidth > 0) return Promise.resolve();
-      return new Promise(res => {
-        img.onload = res;
-        img.onerror = res;
-        setTimeout(res, 2500);
-      });
-    }));
-
-    return await html2canvas(host, {
-      scale: 2,
-      useCORS: true,
-      allowTaint: false,
-      backgroundColor: '#ffffff',
-      logging: false
+  // Tunggu semua gambar (termasuk logo base64) selesai dimuat agar tidak pernah kosong saat ekspor
+  const imgs = Array.from(target.querySelectorAll('img'));
+  await Promise.all(imgs.map(img => {
+    if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+    return new Promise(res => {
+      const done = () => res();
+      img.addEventListener('load', done, { once: true });
+      img.addEventListener('error', done, { once: true });
+      setTimeout(done, 2500);
     });
-  } finally {
-    host.remove();
-  }
+  }));
+
+  await new Promise(r => setTimeout(r, 80));
+  const canvas = await html2canvas(target, {
+    scale: 2,
+    backgroundColor: '#ffffff',
+    useCORS: true,
+    allowTaint: false,
+    logging: false,
+    windowWidth: fixedWidthPx
+  });
+  host.innerHTML = '';
+  return canvas;
 }
 
 function exportCanvasToPDF(canvas, filename, { orientation = 'landscape', margin = 10 } = {}) {
-  const jspdfLib = window.jspdf;
-  if (!jspdfLib || !jspdfLib.jsPDF) {
-    throw new Error('Library jsPDF belum termuat.');
-  }
-  const pdf = new jspdfLib.jsPDF({ orientation, unit: 'mm', format: 'a4' });
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
-  const usableW = pageW - margin * 2;
-  const usableH = pageH - margin * 2;
+  const contentW = pageW - margin * 2;
+  const contentH = pageH - margin * 2;
 
-  const imgData = canvas.toDataURL('image/png');
-  const ratio = canvas.height / canvas.width;
-  let drawW = usableW;
-  let drawH = drawW * ratio;
+  const imgRatio = canvas.height / canvas.width;
+  const proportionalH = contentW * imgRatio;
 
-  if (drawH <= usableH) {
-    pdf.addImage(imgData, 'PNG', margin, margin, drawW, drawH);
+  if (proportionalH <= contentH * 1.12) {
+    const scale = Math.min(contentW / canvas.width, contentH / canvas.height);
+    const drawW = canvas.width * scale;
+    const drawH = canvas.height * scale;
+    const offsetX = margin + (contentW - drawW) / 2;
+    pdf.addImage(canvas.toDataURL('image/png'), 'PNG', offsetX, margin, drawW, drawH);
   } else {
-    // Potong rapi ke multi-halaman jika jadwal sangat panjang
+    const slicePxHeight = Math.floor(canvas.width * (contentH / contentW));
     let yOffset = 0;
-    const pxPerMm = canvas.width / usableW;
-    const slicePxH = Math.floor(usableH * pxPerMm);
-    let page = 0;
-
+    let pageIdx = 0;
     while (yOffset < canvas.height) {
-      if (page > 0) pdf.addPage();
-      const curH = Math.min(slicePxH, canvas.height - yOffset);
+      if (pageIdx > 0) pdf.addPage();
+      const curSliceH = Math.min(slicePxHeight, canvas.height - yOffset);
       const sliceCanvas = document.createElement('canvas');
       sliceCanvas.width = canvas.width;
-      sliceCanvas.height = curH;
-      const sCtx = sliceCanvas.getContext('2d');
-      sCtx.fillStyle = '#ffffff';
-      sCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
-      sCtx.drawImage(canvas, 0, yOffset, canvas.width, curH, 0, 0, canvas.width, curH);
-      pdf.addImage(sliceCanvas.toDataURL('image/png'), 'PNG', margin, margin, usableW, curH / pxPerMm);
-      yOffset += curH;
-      page++;
+      sliceCanvas.height = curSliceH;
+      const ctx = sliceCanvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+      ctx.drawImage(canvas, 0, yOffset, canvas.width, curSliceH, 0, 0, canvas.width, curSliceH);
+      const drawH = (curSliceH * contentW) / canvas.width;
+      pdf.addImage(sliceCanvas.toDataURL('image/png'), 'PNG', margin, margin, contentW, drawH);
+      yOffset += curSliceH;
+      pageIdx++;
     }
   }
   pdf.save(filename);
+}
+
+/**
+ * =========================================================================
+ * LAYER API (TERHUBUNG KE GOOGLE APPS SCRIPT V2.1)
+ * =========================================================================
+ */
+async function apiPost(action, payload = {}, { silent = false } = {}) {
+  if (!GAS_URL) {
+    throw new Error('URL Web App (GAS_URL) di app-core.js belum diisi.');
+  }
+  if (!silent) showLoading(true);
+  try {
+    const res = await fetch(GAS_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, ...payload })
+    });
+    const json = await res.json();
+    if (!json.ok) throw new Error(json.error || 'Terjadi kesalahan pada server.');
+    return json.data;
+  } finally {
+    if (!silent) showLoading(false);
+  }
+}
+
+async function apiGetPublic({ silent = false } = {}) {
+  if (!GAS_URL) {
+    throw new Error('URL Web App (GAS_URL) di app-core.js belum diisi.');
+  }
+  if (!silent) showLoading(true, 'Memuat jadwal publik...');
+  try {
+    const sep = GAS_URL.includes('?') ? '&' : '?';
+    const res = await fetch(GAS_URL + sep + 'action=publicSchedule');
+    const json = await res.json();
+    if (!json.ok) throw new Error(json.error || 'Gagal memuat jadwal publik.');
+    return json.data;
+  } finally {
+    if (!silent) showLoading(false);
+  }
+}
+
+/**
+ * =========================================================================
+ * ENGINE FEE PENGAJAR, TAGIHAN MULTI-KELOMPOK & VALIDASI JADWAL
+ * =========================================================================
+ */
+function calculateSessionFee(sesi) {
+  if (sesi.Status_Sesi === 'Kosong / Libur') {
+    return { fee: 0, siswaCount: 0, displaySiswa: '', mapelLabel: sesi.Mapel || '', isOverride: false, isFlat: false };
+  }
+  const overrides = getSessionFeeOverridesMap();
+  const ov = overrides[sesi.ID_Sesi];
+
+  const absSesi = (STATE.data?.Absensi || []).filter(a => a.ID_Sesi === sesi.ID_Sesi && BILLABLE_STATUSES.includes(a.Status_Absen));
+  const muridMap = {};
+  (STATE.data?.Murid || []).forEach(m => { muridMap[m.ID_Murid] = m.Nama; });
+
+  let siswaCount = absSesi.length;
+  let siswaNames = absSesi.map(a => muridMap[a.ID_Murid] || a.ID_Murid);
+  if (siswaCount === 0) {
+    const klsMurid = getMembersOfKelompok(sesi);
+    siswaCount = Math.max(1, klsMurid.length);
+    siswaNames = klsMurid.map(m => m.Nama);
+  }
+
+  const prg = getProgramByName(sesi.Kategori);
+  const isFlat = prg ? prg.feeMode === 'flat' : false;
+  const tierKey = siswaCount >= 9 ? '9+' : String(Math.max(1, siswaCount));
+  let autoFee = 30000;
+  if (prg) {
+    autoFee = isFlat ? Number(prg.flatFee || 0) : Number((prg.tiers && prg.tiers[tierKey]) ?? prg.flatFee ?? 30000);
+  }
+
+  const fee = (ov && ov.fee !== undefined && ov.fee !== '') ? Number(ov.fee) : autoFee;
+  const mapelLabel = (ov && ov.mapel !== undefined) ? ov.mapel : (sesi.Mapel || '');
+  const displaySiswa = (ov && ov.siswa !== undefined) ? ov.siswa : (isFlat && prg?.hideSiswaIfFlat ? '' : siswaCount);
+
+  return { fee, siswaCount, siswaNames, displaySiswa, mapelLabel, isOverride: Boolean(ov && ov.fee !== undefined && ov.fee !== ''), isFlat };
+}
+
+function getTeacherFeeData(ym, idPengajar = '') {
+  const sesiDone = (STATE.data?.Jadwal_Sesi || []).filter(s =>
+    s.Status_Sesi === 'Selesai' && String(s.Tanggal || '').startsWith(ym) && (!idPengajar || s.ID_Pengajar === idPengajar)
+  );
+  const manualAll = getManualFeeRows().filter(r => r.bulan === ym && (!idPengajar || r.idPengajar === idPengajar));
+  const teachers = (STATE.data?.Pengajar || []).filter(p => !idPengajar || p.ID_Pengajar === idPengajar);
+
+  return teachers.map(p => {
+    const pSesi = sesiDone.filter(s => s.ID_Pengajar === p.ID_Pengajar).sort((a, b) => (a.Tanggal + a.Jam_Mulai).localeCompare(b.Tanggal + b.Jam_Mulai));
+    const details = pSesi.map(s => ({ sesi: s, calc: calculateSessionFee(s) }));
+    const pManual = manualAll.filter(r => r.idPengajar === p.ID_Pengajar);
+
+    const groupMap = new Map();
+    const addGroup = (kelas, mapel, jmlSiswa, jmlPertemuan, fee) => {
+      const sKey = `${kelas}|${mapel}|${jmlSiswa}|${fee}`;
+      if (!groupMap.has(sKey)) groupMap.set(sKey, { kelas, mapel, jmlSiswa, jmlPertemuan: 0, fee: Number(fee || 0), total: 0 });
+      const g = groupMap.get(sKey);
+      g.jmlPertemuan += Number(jmlPertemuan || 1);
+      g.total = g.jmlPertemuan * g.fee;
+    };
+
+    details.forEach(d => addGroup(d.sesi.Kelas_Kelompok, d.calc.mapelLabel, d.calc.displaySiswa, 1, d.calc.fee));
+    pManual.forEach(m => addGroup(m.kelas, m.mapel || '', m.jmlSiswa === '' || m.jmlSiswa === undefined ? '' : m.jmlSiswa, Number(m.jmlPertemuan || 1), Number(m.fee || 0)));
+
+    const platinumRows = Array.from(groupMap.values());
+    const totalPertemuan = platinumRows.reduce((s, r) => s + r.jmlPertemuan, 0);
+    const totalFee = platinumRows.reduce((s, r) => s + r.total, 0);
+
+    return { pengajar: p, details, manualRows: pManual, platinumRows, totalPertemuan, totalFee };
+  });
+}
+
+function calculateStudentBills(ym) {
+  const absList = (STATE.data?.Absensi || []).filter(a => String(a.Tanggal || '').startsWith(ym));
+  const bayarList = (STATE.data?.Pembayaran || []).filter(b => b.Bulan === ym);
+
+  return (STATE.data?.Murid || []).map(m => {
+    const mAbs = absList.filter(a => a.ID_Murid === m.ID_Murid);
+    const billable = mAbs.filter(a => BILLABLE_STATUSES.includes(a.Status_Absen));
+    const pay = bayarList.find(b => b.ID_Murid === m.ID_Murid);
+
+    const groups = getKelompokOfMurid(m.ID_Murid);
+    const paketGroups = m.Status === 'Aktif'
+      ? groups.filter(g => g.Status !== 'Nonaktif' && g.Skema_Biaya_Kelompok === 'Paket Bulanan' && Number(g.Tarif_Kelompok || 0) > 0)
+      : [];
+
+    const isPaket = m.Skema_Biaya === 'Paket Bulanan';
+    const basePaket = (isPaket && m.Status === 'Aktif') ? Number(m.Tarif_Default || 0) : 0;
+    const totalPaketKelompok = paketGroups.reduce((s, g) => s + Number(g.Tarif_Kelompok || 0), 0);
+    const totalPerPertemuan = billable.reduce((s, a) => s + Number(a.Nominal_Tagihan || 0), 0);
+    const hasPaket = isPaket || paketGroups.length > 0;
+    const autoTotal = basePaket + totalPaketKelompok + totalPerPertemuan;
+
+    const total = (hasPaket && pay && pay.Total_Tagihan !== undefined && pay.Total_Tagihan !== '')
+      ? Number(pay.Total_Tagihan)
+      : autoTotal;
+    const dibayar = Number(pay?.Sudah_Dibayar || 0);
+    const sisa = Math.max(0, total - dibayar);
+    const status = total === 0 ? 'Lunas' : (sisa === 0 ? 'Lunas' : (dibayar > 0 ? 'DP' : 'Belum'));
+
+    return {
+      murid: m,
+      groups,
+      paketGroups,
+      isPaket,
+      hasPaket,
+      basePaket,
+      totalPaketKelompok,
+      totalPerPertemuan,
+      autoTotal,
+      mAbs,
+      jmlTertagih: billable.length,
+      total,
+      dibayar,
+      sisa,
+      status,
+      payRecord: pay
+    };
+  }).filter(b => b.murid.Status === 'Aktif' || b.jmlTertagih > 0 || b.dibayar > 0);
+}
+
+function evaluateSessionValidation(draft, allSessions) {
+  const errors = [], warnings = [];
+  if (!draft.Tanggal || !draft.Jam_Mulai || !draft.Jam_Selesai) return { level: 'green', errors, warnings };
+
+  const draftKlp = resolveKelompok(draft);
+  const peers = allSessions.filter(s =>
+    s.ID_Sesi !== draft.ID_Sesi &&
+    s.Tanggal === draft.Tanggal &&
+    s.Status_Sesi !== 'Kosong / Libur' &&
+    isOverlap(draft.Jam_Mulai, draft.Jam_Selesai, s.Jam_Mulai, s.Jam_Selesai)
+  );
+
+  peers.forEach(p => {
+    if (draft.ID_Pengajar && p.ID_Pengajar === draft.ID_Pengajar) {
+      errors.push(`Pengajar bentrok dengan kelas ${p.Kelas_Kelompok} (${formatTimeRange(p.Jam_Mulai, p.Jam_Selesai)})`);
+    }
+    if (draft.ID_Ruangan && p.ID_Ruangan === draft.ID_Ruangan) {
+      errors.push(`Ruangan bentrok dengan kelas ${p.Kelas_Kelompok} (${formatTimeRange(p.Jam_Mulai, p.Jam_Selesai)})`);
+    }
+    const peerKlp = resolveKelompok(p);
+    const sameGroup = (draftKlp && peerKlp)
+      ? draftKlp.ID_Kelompok === peerKlp.ID_Kelompok
+      : (normKey(draft.Kelas_Kelompok) && normKey(draft.Kelas_Kelompok) === normKey(p.Kelas_Kelompok));
+    if (sameGroup) {
+      errors.push(`Kelompok ${p.Kelas_Kelompok} sudah ada jadwal ${p.Mapel} (${formatTimeRange(p.Jam_Mulai, p.Jam_Selesai)})`);
+    }
+  });
+
+  const rng = (STATE.data?.Ruangan || []).find(x => x.ID_Ruangan === draft.ID_Ruangan);
+  const jmlMurid = getMembersOfKelompok(draft).length;
+  if (rng && Number(rng.Kapasitas) > 0 && jmlMurid > Number(rng.Kapasitas)) {
+    warnings.push(`Kapasitas ${rng.Nama_Ruang} (${rng.Kapasitas} anak) kurang untuk ${jmlMurid} murid aktif`);
+  }
+
+  return { level: errors.length > 0 ? 'red' : (warnings.length > 0 ? 'yellow' : 'green'), errors, warnings };
 }
