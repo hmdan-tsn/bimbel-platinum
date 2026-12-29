@@ -115,6 +115,7 @@ async function initApp() {
       await refreshData({ silent: true });
       renderAppShell();
     } catch (err) {
+      if (err?.authExpired) return;
       STATE.syncStatus = 'offline';
       updateSyncStatusUI();
       showToast('Mode offline: menampilkan data cache terakhir.', 'warning');
@@ -124,10 +125,10 @@ async function initApp() {
       await refreshData({ silent: false });
       renderAppShell();
     } catch (err) {
+      if (err?.authExpired) return;
       renderFatalState('Gagal Menyinkronkan Data', err.message, () => initApp(), false);
     }
   }
-}
 
 function updateDocumentTitle() {
   const nm = STATE.data?.Setting?.Nama_Bimbel || 'Bimbel Platinum';
