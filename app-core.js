@@ -1108,13 +1108,29 @@ async function apiPost(action, payload = {}, { silent = false } = {}) {
   }
   if (!silent) showLoading(true);
   try {
+    const bodyObj = { action, ...payload };
+    if (action !== 'login' && STATE.user?.authToken) {
+      bodyObj.authToken = STATE.user.authToken;
+    }
     const res = await fetch(GAS_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action, ...payload })
+      body: JSON.stringify(bodyObj)
     });
     const json = await res.json();
-    if (!json.ok) throw new Error(json.error || 'Terjadi kesalahan pada server.');
+    if (!json.ok) {
+      const err = new Error(json.error || 'Terjadi kesalahan pada server.');
+      if (json.code === 'AUTH_REQUIRED' && action !== 'login') {
+        err.authExpired = true;
+        localStorage.removeItem(STORAGE_KEY_SESSION);
+        localStorage.removeItem(STORAGE_KEY_CACHE);
+        STATE.user = null;
+        if (typeof closeModal === 'function') closeModal();
+        if (typeof renderLoginPage === 'function') renderLoginPage();
+        showToast(err.message, 'warning');
+      }
+      throw err;
+    }
     return json.data;
   } finally {
     if (!silent) showLoading(false);
