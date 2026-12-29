@@ -50,18 +50,14 @@ async function initApp() {
   // Mode jadwal publik (read-only tanpa login)
   if (STATE.isPublicMode) {
     try {
-    const rawSession = localStorage.getItem(STORAGE_KEY_SESSION);
-    if (rawSession) {
-      const parsed = JSON.parse(rawSession);
-      if (parsed && parsed.user && parsed.user.ID_User && parsed.user.authToken) {
-        STATE.user = parsed.user;
-      } else {
-        localStorage.removeItem(STORAGE_KEY_SESSION);
-      }
+      const pub = await apiGetPublic();
+      STATE.data = pub;
+      applyTheme(pub?.Setting?.Theme_Color || '#1d4ed8');
+      updateDocumentTitle();
+      renderPublicSchedulePage();
+    } catch (err) {
+      renderFatalState('Gagal Memuat Jadwal Publik', err.message, () => initApp(), true);
     }
-  } catch (e) {
-    localStorage.removeItem(STORAGE_KEY_SESSION);
-  }
     return;
   }
 
@@ -70,7 +66,11 @@ async function initApp() {
     const rawSession = localStorage.getItem(STORAGE_KEY_SESSION);
     if (rawSession) {
       const parsed = JSON.parse(rawSession);
-      if (parsed && parsed.user && parsed.user.ID_User) STATE.user = parsed.user;
+      if (parsed && parsed.user && parsed.user.ID_User && parsed.user.authToken) {
+        STATE.user = parsed.user;
+      } else {
+        localStorage.removeItem(STORAGE_KEY_SESSION);
+      }
     }
   } catch (e) {
     localStorage.removeItem(STORAGE_KEY_SESSION);
@@ -129,6 +129,7 @@ async function initApp() {
       renderFatalState('Gagal Menyinkronkan Data', err.message, () => initApp(), false);
     }
   }
+}
 
 function updateDocumentTitle() {
   const nm = STATE.data?.Setting?.Nama_Bimbel || 'Bimbel Platinum';
