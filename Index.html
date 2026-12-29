@@ -5,9 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bimbel Platinum — Sistem Manajemen Bimbel</title>
 
-  <!-- Font Inter -->
+  <!-- Preconnect untuk mempercepat koneksi ke Google Fonts & Apps Script -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://script.google.com" />
+  <link rel="dns-prefetch" href="https://script.googleusercontent.com" />
+
+  <!-- Font Inter -->
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 
   <!-- Tailwind CSS via CDN -->
@@ -25,15 +29,18 @@
     };
   </script>
 
-  <!-- Lucide Icons, html2canvas, jsPDF via CDN -->
+  <!-- Lucide Icons (html2canvas & jsPDF dimuat lazy hanya saat export agar loading awal Vercel super cepat) -->
   <script src="https://unpkg.com/lucide@latest"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
   <style>
     body { font-family: 'Inter', sans-serif; }
     .schedule-cell { transition: transform 0.12s ease, box-shadow 0.12s ease; }
     .schedule-cell:hover { transform: translateY(-1px); box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12); }
+    @keyframes fadeInModal {
+      from { opacity: 0; transform: translateY(6px) scale(0.99); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-fade { animation: fadeInModal 0.16s ease-out; }
     /* Custom scrollbar halus */
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: #f1f5f9; }
@@ -47,7 +54,7 @@
   <div id="app" class="min-h-screen"></div>
 
   <!-- Modal Container -->
-  <div id="modal-root" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"></div>
+  <div id="modal-root" onclick="if(event.target===this) closeModal()" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto"></div>
 
   <!-- Loading Overlay -->
   <div id="loading-overlay" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-900/40 backdrop-blur-[2px]">
@@ -66,151 +73,68 @@
   <script>
     /**
      * =========================================================================
-     * KONFIGURASI UTAMA (TEMPEL URL WEB APP GAS DI SINI SEBELUM UPLOAD)
+     * KONFIGURASI PRODUCTION (URL WEB APP GOOGLE APPS SCRIPT)
      * =========================================================================
-     * Contoh: const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycb.../exec";
-     * Jika dibiarkan kosong (""), aplikasi tetap bisa langsung dicoba dengan Mode Demo
-     * atau kamu bisa menempel URL GAS langsung dari halaman Login / Pengaturan.
      */
-    const DEFAULT_GAS_URL = "";
+    const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyfRzAojzhJ-WMsdE90d1dwY1IOyoOFqIawro9xCxrngp4DUc_FvR7xMx6vz9wAskHFTA/exec";
 
-    // Konstanta Bisnis (Sesuai Opsi 2)
+    // Konstanta Bisnis
     const BILLABLE_STATUSES = ['Hadir', 'Izin', 'Alpa'];
     const ABSEN_OPTIONS = ['Hadir', 'Izin', 'Izin (Pengganti)', 'Alpa'];
     const PROGRAM_LIST = ['Reguler SD', 'Reguler SMP/SMA', 'TKA', 'UTBK', 'Privat', 'Kelas Online'];
     const HARI_LIST = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-    const STORAGE_KEY_URL = 'bp_gas_url';
-    const STORAGE_KEY_DEMO = 'bp_demo_db_v1';
-    const STORAGE_KEY_SESSION = 'bp_user_session_v1';
+
+    // Kunci Penyimpanan Lokal (Session & SWR Cache untuk loading instan di Vercel)
+    const STORAGE_KEY_SESSION = 'bp_user_session_prod_v2';
+    const STORAGE_KEY_CACHE = 'bp_swr_cache_v2';
+    const STORAGE_KEY_PUBLIC_CACHE = 'bp_public_cache_v2';
 
     /**
      * =========================================================================
-     * DATA SIMULASI MODE DEMO (REALISTIS ALA BIMBEL PLATINUM)
+     * HELPER TANGGAL WIB & UTILITAS
      * =========================================================================
      */
-    function getInitialDemoData() {
-      const today = new Date().toISOString().slice(0, 10);
-      const ym = today.slice(0, 7);
-      return {
-        Users: [
-          { ID_User: 'USR-01', Username: 'admin', Password: '123', Role: 'Admin', ID_Pengajar: '', Nama_Tampil: 'Admin Platinum' },
-          { ID_User: 'USR-02', Username: 'tia', Password: '123', Role: 'Pengajar', ID_Pengajar: 'PGJ-01', Nama_Tampil: 'Mb. Tia' },
-          { ID_User: 'USR-03', Username: 'hamdan', Password: '123', Role: 'Pengajar', ID_Pengajar: 'PGJ-02', Nama_Tampil: 'M. Hamdan' },
-          { ID_User: 'USR-04', Username: 'tantri', Password: '123', Role: 'Pengajar', ID_Pengajar: 'PGJ-03', Nama_Tampil: 'Mb. Tantri' }
-        ],
-        Pengajar: [
-          { ID_Pengajar: 'PGJ-01', Nama: 'Mb. Tia', Warna_Hex: '#fef08a', Mapel: 'MAT, IPA', Tarif_Reguler: 45000, Tarif_Privat: 65000, Tarif_Online: 40000, Slot_Tersedia: 'Senin,Selasa,Rabu,Kamis: 14:00-19:00', No_WA: '081200000001', Status: 'Aktif' },
-          { ID_Pengajar: 'PGJ-02', Nama: 'M. Hamdan', Warna_Hex: '#a3e635', Mapel: 'MAT, FISIKA, UTBK', Tarif_Reguler: 50000, Tarif_Privat: 75000, Tarif_Online: 45000, Slot_Tersedia: 'Senin,Rabu,Jumat,Sabtu: 15:00-20:00', No_WA: '081200000002', Status: 'Aktif' },
-          { ID_Pengajar: 'PGJ-03', Nama: 'Mb. Tantri', Warna_Hex: '#f97316', Mapel: 'IPA, B.ING, B.INDO', Tarif_Reguler: 45000, Tarif_Privat: 65000, Tarif_Online: 40000, Slot_Tersedia: 'Senin,Selasa,Rabu,Kamis,Jumat: 14:00-18:30', No_WA: '081200000003', Status: 'Aktif' },
-          { ID_Pengajar: 'PGJ-04', Nama: 'Mb. Nisa', Warna_Hex: '#22d3ee', Mapel: 'B.INDO, PPKN, IPA', Tarif_Reguler: 45000, Tarif_Privat: 70000, Tarif_Online: 40000, Slot_Tersedia: 'Senin,Selasa,Kamis,Sabtu: 14:00-19:00', No_WA: '081200000004', Status: 'Aktif' },
-          { ID_Pengajar: 'PGJ-05', Nama: 'Mb. Nafisa', Warna_Hex: '#f5d0fe', Mapel: 'B.ING, B.JAWA, MAT', Tarif_Reguler: 45000, Tarif_Privat: 65000, Tarif_Online: 40000, Slot_Tersedia: 'Senin,Rabu,Kamis,Jumat: 14:30-18:30', No_WA: '081200000005', Status: 'Aktif' },
-          { ID_Pengajar: 'PGJ-06', Nama: 'M. Havril', Warna_Hex: '#7e22ce', Mapel: 'B.ING, UTBK', Tarif_Reguler: 50000, Tarif_Privat: 75000, Tarif_Online: 45000, Slot_Tersedia: 'Kamis,Jumat,Sabtu: 14:30-19:00', No_WA: '081200000006', Status: 'Aktif' }
-        ],
-        Ruangan: [
-          { ID_Ruangan: 'RNG-01', Nama_Ruang: 'R.1', Tipe: 'Offline', Kapasitas: 6, Status: 'Aktif' },
-          { ID_Ruangan: 'RNG-02', Nama_Ruang: 'R.2', Tipe: 'Offline', Kapasitas: 6, Status: 'Aktif' },
-          { ID_Ruangan: 'RNG-03', Nama_Ruang: 'R.Sis', Tipe: 'Offline', Kapasitas: 3, Status: 'Aktif' },
-          { ID_Ruangan: 'RNG-04', Nama_Ruang: 'OL - Zoom 1', Tipe: 'Online', Kapasitas: 15, Status: 'Aktif' },
-          { ID_Ruangan: 'RNG-05', Nama_Ruang: 'OL - Zoom 2', Tipe: 'Online', Kapasitas: 15, Status: 'Aktif' }
-        ],
-        Murid: [
-          { ID_Murid: 'MRD-01', Nama: 'Alya Putri', Jenjang: '6', Kelas_Kelompok: '6A', Program: 'Reguler SD', No_WA_Ortu: '081300000001', Tarif_Default: 35000, Status: 'Aktif', Tgl_Efektif_Nonaktif: '', Preferensi_Waktu: 'Senin,Rabu: 14:30-16:00' },
-          { ID_Murid: 'MRD-02', Nama: 'Bima Pratama', Jenjang: '6', Kelas_Kelompok: '6A', Program: 'Reguler SD', No_WA_Ortu: '081300000002', Tarif_Default: 35000, Status: 'Aktif', Tgl_Efektif_Nonaktif: '', Preferensi_Waktu: 'Senin,Rabu: 14:30-16:00' },
-          { ID_Murid: 'MRD-03', Nama: 'Amelia Zahra', Jenjang: '8', Kelas_Kelompok: 'Amelia (8)', Program: 'Privat', No_WA_Ortu: '081300000003', Tarif_Default: 85000, Status: 'Aktif', Tgl_Efektif_Nonaktif: '', Preferensi_Waktu: 'Selasa,Rabu,Kamis: 14:00-16:30' },
-          { ID_Murid: 'MRD-04', Nama: 'Rafi Akbar', Jenjang: '7', Kelas_Kelompok: '7A', Program: 'Reguler SMP/SMA', No_WA_Ortu: '081300000004', Tarif_Default: 45000, Status: 'Aktif', Tgl_Efektif_Nonaktif: '', Preferensi_Waktu: 'Senin,Jumat: 16:30-18:00' },
-          { ID_Murid: 'MRD-05', Nama: 'Nayla Sari', Jenjang: '12', Kelas_Kelompok: 'UTBK A', Program: 'UTBK', No_WA_Ortu: '081300000005', Tarif_Default: 55000, Status: 'Aktif', Tgl_Efektif_Nonaktif: '', Preferensi_Waktu: 'Jumat: 16:30-18:00' },
-          { ID_Murid: 'MRD-06', Nama: 'Clarista Dewi', Jenjang: '4', Kelas_Kelompok: '4 Online', Program: 'Kelas Online', No_WA_Ortu: '081300000006', Tarif_Default: 40000, Status: 'Aktif', Tgl_Efektif_Nonaktif: '', Preferensi_Waktu: 'Kamis,Sabtu: 14:30-18:00' },
-          { ID_Murid: 'MRD-07', Nama: 'Daffa Trial', Jenjang: '6', Kelas_Kelompok: '6A', Program: 'Reguler SD', No_WA_Ortu: '', Tarif_Default: 0, Status: 'Aktif', Tgl_Efektif_Nonaktif: '', Preferensi_Waktu: 'PERLU DILENGKAPI ADMIN (Daftar mendadak di kelas)' }
-        ],
-        Jadwal_Sesi: [
-          { ID_Sesi: 'SES-01', Minggu_Ke: 'Minggu 1', Tanggal: today, Hari: 'Senin', Jam_Mulai: '14:30', Jam_Selesai: '16:00', Kategori: 'Reguler SD', Kelas_Kelompok: '6A', Mapel: 'MAT', ID_Pengajar: 'PGJ-01', ID_Ruangan: 'RNG-01', Status_Sesi: 'Selesai', Catatan: '' },
-          { ID_Sesi: 'SES-02', Minggu_Ke: 'Minggu 1', Tanggal: today, Hari: 'Rabu', Jam_Mulai: '14:30', Jam_Selesai: '16:00', Kategori: 'Reguler SD', Kelas_Kelompok: '6A', Mapel: 'B.ING', ID_Pengajar: 'PGJ-05', ID_Ruangan: 'RNG-01', Status_Sesi: 'Terjadwal', Catatan: '' },
-          { ID_Sesi: 'SES-03', Minggu_Ke: 'Minggu 1', Tanggal: today, Hari: 'Senin', Jam_Mulai: '16:30', Jam_Selesai: '18:00', Kategori: 'Reguler SMP/SMA', Kelas_Kelompok: '7A', Mapel: 'IPA', ID_Pengajar: 'PGJ-03', ID_Ruangan: 'RNG-02', Status_Sesi: 'Selesai', Catatan: '' },
-          { ID_Sesi: 'SES-04', Minggu_Ke: 'Minggu 1', Tanggal: today, Hari: 'Jumat', Jam_Mulai: '16:30', Jam_Selesai: '18:00', Kategori: 'Reguler SMP/SMA', Kelas_Kelompok: '7A', Mapel: 'B.ING', ID_Pengajar: 'PGJ-06', ID_Ruangan: 'RNG-02', Status_Sesi: 'Terjadwal', Catatan: '' },
-          { ID_Sesi: 'SES-05', Minggu_Ke: 'Minggu 1', Tanggal: today, Hari: 'Rabu', Jam_Mulai: '14:00', Jam_Selesai: '15:30', Kategori: 'Privat', Kelas_Kelompok: 'Amelia (8)', Mapel: 'MAT', ID_Pengajar: 'PGJ-03', ID_Ruangan: 'RNG-03', Status_Sesi: 'Selesai', Catatan: '' },
-          { ID_Sesi: 'SES-06', Minggu_Ke: 'Minggu 1', Tanggal: today, Hari: 'Kamis', Jam_Mulai: '14:00', Jam_Selesai: '15:30', Kategori: 'Privat', Kelas_Kelompok: 'Amelia (8)', Mapel: 'IPA', ID_Pengajar: 'PGJ-03', ID_Ruangan: 'RNG-03', Status_Sesi: 'Kosong / Libur', Catatan: 'Siswa acara keluarga' },
-          { ID_Sesi: 'SES-07', Minggu_Ke: 'Minggu 1', Tanggal: today, Hari: 'Jumat', Jam_Mulai: '16:30', Jam_Selesai: '18:00', Kategori: 'UTBK', Kelas_Kelompok: 'UTBK A', Mapel: 'PU', ID_Pengajar: 'PGJ-02', ID_Ruangan: 'RNG-01', Status_Sesi: 'Terjadwal', Catatan: '' },
-          { ID_Sesi: 'SES-08', Minggu_Ke: 'Minggu 1', Tanggal: today, Hari: 'Kamis', Jam_Mulai: '14:30', Jam_Selesai: '16:00', Kategori: 'Kelas Online', Kelas_Kelompok: '4 Online', Mapel: 'B.ING', ID_Pengajar: 'PGJ-06', ID_Ruangan: 'RNG-04', Status_Sesi: 'Terjadwal', Catatan: 'OL' }
-        ],
-        Absensi: [
-          { ID_Absen: 'ABS-01', ID_Sesi: 'SES-01', Tanggal: today, ID_Murid: 'MRD-01', Status_Absen: 'Hadir', Nominal_Tagihan: 35000, Jurnal_Materi: 'Pecahan & Desimal hal. 12', Diisi_Oleh: 'Mb. Tia', Tipe_Peserta: 'Tetap' },
-          { ID_Absen: 'ABS-02', ID_Sesi: 'SES-01', Tanggal: today, ID_Murid: 'MRD-02', Status_Absen: 'Izin', Nominal_Tagihan: 35000, Jurnal_Materi: 'Pecahan & Desimal hal. 12', Diisi_Oleh: 'Mb. Tia', Tipe_Peserta: 'Tetap' },
-          { ID_Absen: 'ABS-03', ID_Sesi: 'SES-01', Tanggal: today, ID_Murid: 'MRD-07', Status_Absen: 'Hadir', Nominal_Tagihan: 0, Jurnal_Materi: 'Pecahan & Desimal hal. 12', Diisi_Oleh: 'Mb. Tia', Tipe_Peserta: 'Baru/Trial' },
-          { ID_Absen: 'ABS-04', ID_Sesi: 'SES-03', Tanggal: today, ID_Murid: 'MRD-04', Status_Absen: 'Hadir', Nominal_Tagihan: 45000, Jurnal_Materi: 'Klasifikasi Makhluk Hidup', Diisi_Oleh: 'Mb. Tantri', Tipe_Peserta: 'Tetap' },
-          { ID_Absen: 'ABS-05', ID_Sesi: 'SES-05', Tanggal: today, ID_Murid: 'MRD-03', Status_Absen: 'Hadir', Nominal_Tagihan: 85000, Jurnal_Materi: 'Persamaan Garis Lurus', Diisi_Oleh: 'Mb. Tantri', Tipe_Peserta: 'Tetap' }
-        ],
-        Pembayaran: [
-          { ID_Bayar: 'BYR-01', Bulan: ym, ID_Murid: 'MRD-01', Total_Tagihan: 35000, Sudah_Dibayar: 35000, Status_Bayar: 'Lunas', Tgl_Bayar: today, Catatan: 'Transfer BCA' },
-          { ID_Bayar: 'BYR-02', Bulan: ym, ID_Murid: 'MRD-03', Total_Tagihan: 85000, Sudah_Dibayar: 50000, Status_Bayar: 'DP', Tgl_Bayar: today, Catatan: 'DP Cash' }
-        ],
-        Riwayat_Kelas: [
-          { ID_Riwayat: 'RWY-01', ID_Murid: 'MRD-01', Kelas_Lama: '5A', Kelas_Baru: '6A', Tgl_Efektif: '2026-07-01', Alasan: 'Kenaikan Kelas', Tahun_Ajaran: '2026/2027 - Semester 1' }
-        ],
-        Setting: {
-          Nama_Bimbel: 'BIMBEL PLATINUM',
-          Tahun_Ajaran: '2026/2027 - Semester 1',
-          Periode_Minggu: 'Minggu 1',
-          Info_Rekening: 'BCA 1234567890 a.n. Bimbel Platinum',
-          Template_WA_Tagihan: 'Halo Ayah/Bunda {nama_murid}, berikut rincian biaya les bulan {bulan}:\n- Pertemuan tertagih: {jml_sesi} sesi\n- Total Tagihan: Rp{total}\n- Sudah Dibayar: Rp{dibayar}\n- Sisa Tagihan: Rp{sisa}\n\nPembayaran dapat ditransfer ke {rekening}. Terima kasih!'
-        },
-        Log_Aktivitas: [
-          { Waktu: today + ' 09:00:00', User: 'System', Aksi: 'Inisialisasi Demo', Detail: 'Data contoh Bimbel Platinum siap digunakan' }
-        ]
-      };
+    function getTodayWIB() {
+      try {
+        return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+      } catch (e) {
+        const d = new Date(Date.now() + 7 * 3600 * 1000);
+        return d.toISOString().slice(0, 10);
+      }
     }
 
-    /**
-     * =========================================================================
-     * STATE APLIKASI GLOBAL
-     * =========================================================================
-     */
-    const STATE = {
-      gasUrl: localStorage.getItem(STORAGE_KEY_URL) || DEFAULT_GAS_URL,
-      user: null,
-      isDemo: false,
-      isPublicMode: new URLSearchParams(window.location.search).get('mode') === 'public',
-      currentTab: 'dashboard',
-      sidebarOpen: false,
-      data: null,
-      filters: {
-        week: '',
-        pengajar: '',
-        kategori: '',
-        absenWeek: '',
-        absenStatus: '',
-        muridSearch: '',
-        muridStatus: '',
-        muridProgram: '',
-        masterTab: 'pengajar',
-        keuanganTab: 'tagihan',
-        bulan: new Date().toISOString().slice(0, 7),
-        onlyUnpaid: false,
-        settingTab: 'umum'
-      }
-    };
+    function getCurrentMonthWIB() {
+      return getTodayWIB().slice(0, 7);
+    }
 
-    /**
-     * =========================================================================
-     * HELPER & UTILITAS
-     * =========================================================================
-     */
+    function addDaysToDateStr(dateStr, days) {
+      if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr))) return getTodayWIB();
+      const [y, m, d] = dateStr.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d + Number(days || 0)));
+      return dt.toISOString().slice(0, 10);
+    }
+
+    function toNum(v) {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+      const s = String(v === undefined || v === null ? '' : v).trim();
+      if (!s) return 0;
+      const cleaned = s.replace(/Rp|\s/gi, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(/,/g, '');
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : 0;
+    }
+
     function esc(str) {
       return String(str === undefined || str === null ? '' : str)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
     function formatRp(num) {
-      return 'Rp' + Number(num || 0).toLocaleString('id-ID');
+      return 'Rp' + toNum(num).toLocaleString('id-ID');
     }
 
-    function generateId(prefix) {
-      return prefix + '-' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random() * 90 + 10);
-    }
-
-    // Menentukan warna teks hitam atau putih agar kontras dengan warna hex pengajar
     function getContrastColor(hex) {
-      if (!hex || !hex.startsWith('#')) return '#0f172a';
-      const c = hex.replace('#', '');
+      if (!hex || !String(hex).startsWith('#')) return '#0f172a';
+      const c = String(hex).replace('#', '');
       const r = parseInt(c.substr(0, 2), 16) || 0;
       const g = parseInt(c.substr(2, 2), 16) || 0;
       const b = parseInt(c.substr(4, 2), 16) || 0;
@@ -230,7 +154,6 @@
       return a1 < b2 && a2 < b1;
     }
 
-    // Cek apakah hari & jam cocok dengan string slot (contoh: "Senin,Rabu: 14:00-19:00")
     function matchesSlotString(slotStr, hari, jamMulai, jamSelesai) {
       if (!slotStr || !slotStr.trim() || slotStr.includes('PERLU DILENGKAPI')) return true;
       const segments = slotStr.split(';').map(s => s.trim()).filter(Boolean);
@@ -252,15 +175,48 @@
       return false;
     }
 
+    function isActiveMurid(m) {
+      // Aman untuk role Pengajar karena backend GAS hanya mengirim murid Aktif tanpa kolom Status
+      return !m.Status || m.Status === 'Aktif';
+    }
+
+    function refreshIcons() {
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+    }
+
+    // Lazy loader library berat (html2canvas & jsPDF) hanya saat tombol export ditekan
+    const __loadedScripts = {};
+    function loadScriptOnce(src) {
+      if (__loadedScripts[src]) return __loadedScripts[src];
+      __loadedScripts[src] = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => {
+          delete __loadedScripts[src];
+          reject(new Error('Gagal memuat pustaka ekspor. Periksa koneksi internet Anda.'));
+        };
+        document.head.appendChild(s);
+      });
+      return __loadedScripts[src];
+    }
+
     function showLoading(show, text = 'Menyinkronkan data...') {
       const el = document.getElementById('loading-overlay');
-      document.getElementById('loading-text').textContent = text;
-      el.classList.toggle('hidden', !show);
-      el.classList.toggle('flex', show);
+      const txt = document.getElementById('loading-text');
+      if (txt) txt.textContent = text;
+      if (el) {
+        el.classList.toggle('hidden', !show);
+        el.classList.toggle('flex', show);
+      }
     }
 
     function showToast(msg, type = 'success') {
       const root = document.getElementById('toast-root');
+      if (!root) return;
       const colors = {
         success: 'bg-emerald-600 text-white',
         error: 'bg-rose-600 text-white',
@@ -269,9 +225,9 @@
       };
       const toast = document.createElement('div');
       toast.className = `pointer-events-auto rounded-xl shadow-lg px-4 py-3 text-sm font-medium flex items-center justify-between gap-3 transition-all ${colors[type] || colors.info}`;
-      toast.innerHTML = `<span>${esc(msg)}</span><button onclick="this.parentElement.remove()" class="opacity-80 hover:opacity-100 font-bold">&times;</button>`;
+      toast.innerHTML = `<span>${esc(msg)}</span><button onclick="this.parentElement.remove()" class="opacity-80 hover:opacity-100 font-bold text-base leading-none">&times;</button>`;
       root.appendChild(toast);
-      setTimeout(() => { if (toast.parentElement) toast.remove(); }, 3800);
+      setTimeout(() => { if (toast.parentElement) toast.remove(); }, 4000);
     }
 
     function openModal(html, maxWidth = 'max-w-2xl') {
@@ -279,7 +235,7 @@
       root.innerHTML = `<div class="bg-white rounded-2xl shadow-2xl w-full ${maxWidth} my-auto overflow-hidden border border-slate-200 animate-fade">${html}</div>`;
       root.classList.remove('hidden');
       root.classList.add('flex');
-      lucide.createIcons();
+      refreshIcons();
     }
 
     function closeModal() {
@@ -290,7 +246,14 @@
     }
 
     function openConfirmModal(title, message, onConfirm, confirmText = 'Ya, Lanjutkan', btnClass = 'bg-rose-600 hover:bg-rose-700') {
-      window.__confirmAction = () => { closeModal(); onConfirm(); };
+      window.__confirmAction = async () => {
+        closeModal();
+        try {
+          await onConfirm();
+        } catch (err) {
+          showToast(err.message || 'Gagal memproses tindakan.', 'error');
+        }
+      };
       openModal(`
         <div class="p-6">
           <h3 class="text-lg font-bold text-slate-900 mb-2">${esc(title)}</h3>
@@ -304,6 +267,16 @@
     }
 
     function copyText(text, successMsg = 'Berhasil disalin ke clipboard!') {
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text)
+          .then(() => showToast(successMsg, 'success'))
+          .catch(() => fallbackCopyText(text, successMsg));
+      } else {
+        fallbackCopyText(text, successMsg);
+      }
+    }
+
+    function fallbackCopyText(text, successMsg) {
       const ta = document.createElement('textarea');
       ta.value = text;
       ta.style.position = 'fixed';
@@ -330,7 +303,7 @@
       rows.forEach(r => {
         csvRows.push(r.map(v => `"${String(v === undefined || v === null ? '' : v).replace(/"/g, '""')}"`).join(','));
       });
-      const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const blob = new Blob(['\uFEFF' + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -342,251 +315,155 @@
 
     /**
      * =========================================================================
-     * LAYER API (GAS WEB APP + FALLBACK MODE DEMO LOKAL)
+     * STATE APLIKASI GLOBAL
      * =========================================================================
      */
-    function loadDemoDb() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY_DEMO);
-        if (raw) return JSON.parse(raw);
-      } catch (e) {}
-      const init = getInitialDemoData();
-      localStorage.setItem(STORAGE_KEY_DEMO, JSON.stringify(init));
-      return init;
-    }
-
-    function saveDemoDb(db) {
-      localStorage.setItem(STORAGE_KEY_DEMO, JSON.stringify(db));
-    }
-
-    async function apiPost(action, payload = {}) {
-      if (STATE.isDemo || !STATE.gasUrl) {
-        return handleLocalDemoApi(action, payload);
+    const STATE = {
+      gasUrl: DEFAULT_GAS_URL.trim(),
+      user: null,
+      token: '',
+      isSyncing: false,
+      isPublicMode: new URLSearchParams(window.location.search).get('mode') === 'public',
+      currentTab: 'dashboard',
+      sidebarOpen: false,
+      data: null,
+      filters: {
+        week: '',
+        pengajar: '',
+        kategori: '',
+        absenWeek: '',
+        absenStatus: '',
+        muridSearch: '',
+        muridStatus: '',
+        muridProgram: '',
+        masterTab: 'pengajar',
+        keuanganTab: 'tagihan',
+        bulan: getCurrentMonthWIB(),
+        onlyUnpaid: false,
+        settingTab: 'umum'
       }
-      showLoading(true);
+    };
+
+    /**
+     * =========================================================================
+     * LAYER API PRODUCTION (GOOGLE APPS SCRIPT + SWR CACHE)
+     * =========================================================================
+     */
+    function ensureGasUrl() {
+      if (!STATE.gasUrl) {
+        throw new Error('Konfigurasi server belum tersedia. Hubungi administrator.');
+      }
+    }
+
+    async function parseGasJsonResponse(res) {
+      const text = await res.text();
+      let json;
       try {
+        json = JSON.parse(text);
+      } catch (e) {
+        throw new Error('Respon server GAS tidak valid. Pastikan Web App sudah di-deploy dengan akses "Anyone".');
+      }
+      if (!json.ok) {
+        if (json.code === 'UNAUTHORIZED') {
+          localStorage.removeItem(STORAGE_KEY_SESSION);
+          localStorage.removeItem(STORAGE_KEY_CACHE);
+          STATE.user = null;
+          STATE.token = '';
+          STATE.data = null;
+          renderLoginPage();
+        }
+        throw new Error(json.error || 'Terjadi kesalahan pada server Google Apps Script.');
+      }
+      return json.data;
+    }
+
+    async function apiPost(action, payload = {}, options = {}) {
+      ensureGasUrl();
+      const silent = Boolean(options.silent);
+      if (!silent) showLoading(true, options.loadingText || 'Menyinkronkan data...');
+      try {
+        const reqBody = { action, ...payload };
+        if (action !== 'login' && STATE.token) {
+          reqBody.token = STATE.token;
+        }
         const res = await fetch(STATE.gasUrl, {
           method: 'POST',
+          redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action, ...payload })
+          body: JSON.stringify(reqBody)
         });
-        const json = await res.json();
-        if (!json.ok) throw new Error(json.error || 'Terjadi kesalahan pada server GAS');
-        return json.data;
+        return await parseGasJsonResponse(res);
+      } catch (err) {
+        if (err && err.name === 'TypeError') {
+          throw new Error('Gagal terhubung ke server. Periksa koneksi internet Anda dan coba lagi.');
+        }
+        throw err;
       } finally {
-        showLoading(false);
+        if (!silent) showLoading(false);
       }
     }
 
-    async function apiGetPublic() {
-      if (!STATE.gasUrl) {
-        const db = loadDemoDb();
-        return {
-          Pengajar: db.Pengajar.map(p => ({ ID_Pengajar: p.ID_Pengajar, Nama: p.Nama, Warna_Hex: p.Warna_Hex })),
-          Ruangan: db.Ruangan,
-          Jadwal_Sesi: db.Jadwal_Sesi,
-          Setting: db.Setting
-        };
-      }
-      showLoading(true, 'Memuat jadwal publik...');
+    async function apiGetPublic(silent = false) {
+      ensureGasUrl();
+      if (!silent) showLoading(true, 'Memuat jadwal publik...');
       try {
         const sep = STATE.gasUrl.includes('?') ? '&' : '?';
-        const res = await fetch(STATE.gasUrl + sep + 'action=publicSchedule');
-        const json = await res.json();
-        if (!json.ok) throw new Error(json.error || 'Gagal memuat jadwal publik');
-        return json.data;
+        const res = await fetch(STATE.gasUrl + sep + 'action=publicSchedule', {
+          method: 'GET',
+          redirect: 'follow'
+        });
+        return await parseGasJsonResponse(res);
+      } catch (err) {
+        if (err && err.name === 'TypeError') {
+          throw new Error('Gagal memuat jadwal publik. Periksa koneksi internet Anda.');
+        }
+        throw err;
       } finally {
-        showLoading(false);
+        if (!silent) showLoading(false);
       }
     }
 
-    // Simulasi lengkap seluruh 11 endpoint GAS untuk Mode Demo
-    function handleLocalDemoApi(action, payload) {
-      const db = loadDemoDb();
-      const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
-      const log = (aksi, detail) => {
-        db.Log_Aktivitas.unshift({ Waktu: now, User: payload.actor || 'Demo', Aksi: aksi, Detail: detail });
-      };
-
-      if (action === 'login') {
-        const u = db.Users.find(x => x.Username.toLowerCase() === String(payload.username || '').toLowerCase() && String(x.Password) === String(payload.password || ''));
-        if (!u) throw new Error('Username atau password salah. (Demo: admin/123 atau tia/123)');
-        return { ID_User: u.ID_User, Username: u.Username, Role: u.Role, ID_Pengajar: u.ID_Pengajar, Nama_Tampil: u.Nama_Tampil };
-      }
-
-      if (action === 'getAllData') {
-        if (payload.role !== 'Admin') {
-          const jadwal = db.Jadwal_Sesi.filter(j => j.ID_Pengajar === payload.idPengajar);
-          const sesiIds = new Set(jadwal.map(j => j.ID_Sesi));
-          return {
-            Pengajar: db.Pengajar.filter(p => p.ID_Pengajar === payload.idPengajar),
-            Ruangan: db.Ruangan,
-            Murid: db.Murid.filter(m => m.Status === 'Aktif').map(m => ({ ID_Murid: m.ID_Murid, Nama: m.Nama, Jenjang: m.Jenjang, Kelas_Kelompok: m.Kelas_Kelompok, Program: m.Program })),
-            Jadwal_Sesi: jadwal,
-            Absensi: db.Absensi.filter(a => sesiIds.has(a.ID_Sesi)),
-            Setting: db.Setting
-          };
+    function readSwrCache() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_CACHE);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.gasUrl === STATE.gasUrl && parsed.userId === STATE.user?.ID_User && parsed.data) {
+          return parsed.data;
         }
-        return JSON.parse(JSON.stringify(db));
-      }
+      } catch (e) {}
+      return null;
+    }
 
-      if (action === 'upsertRow') {
-        const list = db[payload.sheet];
-        const idKey = Object.keys(list[0] || {})[0] || ('ID_' + payload.sheet);
-        const item = { ...payload.data };
-        if (!item[idKey]) item[idKey] = generateId(payload.sheet.slice(0, 3).toUpperCase());
-        const idx = list.findIndex(x => x[idKey] === item[idKey]);
-        if (idx >= 0) {
-          if (payload.sheet === 'Users' && !item.Password) item.Password = list[idx].Password;
-          list[idx] = { ...list[idx], ...item };
-          log('Edit ' + payload.sheet, 'ID: ' + item[idKey]);
-        } else {
-          list.push(item);
-          log('Tambah ' + payload.sheet, 'ID: ' + item[idKey]);
-        }
-        if (payload.sheet === 'Murid' && payload.applyTarifToZero && Number(item.Tarif_Default) > 0) {
-          db.Absensi.forEach(a => {
-            if (a.ID_Murid === item.ID_Murid && BILLABLE_STATUSES.includes(a.Status_Absen) && Number(a.Nominal_Tagihan || 0) === 0) {
-              a.Nominal_Tagihan = Number(item.Tarif_Default);
-            }
-          });
-        }
-        saveDemoDb(db);
-        return item;
-      }
+    function writeSwrCache(data) {
+      try {
+        localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify({
+          gasUrl: STATE.gasUrl,
+          userId: STATE.user?.ID_User || '',
+          ts: Date.now(),
+          data
+        }));
+      } catch (e) {}
+    }
 
-      if (action === 'deleteRow') {
-        const list = db[payload.sheet];
-        const idKey = Object.keys(list[0] || {})[0];
-        db[payload.sheet] = list.filter(x => x[idKey] !== payload.id);
-        log('Hapus ' + payload.sheet, 'ID: ' + payload.id);
-        saveDemoDb(db);
-        return { deleted: payload.id };
-      }
+    function readPublicCache() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_PUBLIC_CACHE);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.gasUrl === STATE.gasUrl && parsed.data) return parsed.data;
+      } catch (e) {}
+      return null;
+    }
 
-      if (action === 'saveJadwalBatch') {
-        if (payload.replaceWeek) {
-          db.Jadwal_Sesi = db.Jadwal_Sesi.filter(j => j.Minggu_Ke !== payload.replaceWeek);
-        }
-        (payload.rows || []).forEach(r => {
-          db.Jadwal_Sesi.push({ ...r, ID_Sesi: r.ID_Sesi || generateId('SES') });
-        });
-        log('Simpan Jadwal Batch', (payload.rows || []).length + ' sesi');
-        saveDemoDb(db);
-        return { count: (payload.rows || []).length };
-      }
-
-      if (action === 'quickAddMurid') {
-        const m = {
-          ID_Murid: generateId('MRD'),
-          Nama: payload.Nama,
-          Jenjang: payload.Jenjang || '-',
-          Kelas_Kelompok: payload.Kelas_Kelompok || 'Baru/Susulan',
-          Program: payload.Program || 'Reguler SD',
-          No_WA_Ortu: '',
-          Tarif_Default: 0,
-          Status: 'Aktif',
-          Tgl_Efektif_Nonaktif: '',
-          Preferensi_Waktu: 'PERLU DILENGKAPI ADMIN (Daftar mendadak di kelas)'
-        };
-        db.Murid.push(m);
-        log('Murid Baru Mendadak', m.Nama + ' (' + m.Kelas_Kelompok + ')');
-        saveDemoDb(db);
-        return m;
-      }
-
-      if (action === 'saveAbsensiBatch') {
-        (payload.items || []).forEach(it => {
-          const murid = db.Murid.find(m => m.ID_Murid === it.ID_Murid) || {};
-          const tarif = Number(it.Nominal_Tagihan !== undefined && it.Nominal_Tagihan !== '' ? it.Nominal_Tagihan : (murid.Tarif_Default || 0));
-          const nom = BILLABLE_STATUSES.includes(it.Status_Absen) ? tarif : 0;
-          const idx = db.Absensi.findIndex(a => a.ID_Sesi === payload.idSesi && a.ID_Murid === it.ID_Murid);
-          const rec = {
-            ID_Absen: idx >= 0 ? db.Absensi[idx].ID_Absen : generateId('ABS'),
-            ID_Sesi: payload.idSesi,
-            Tanggal: payload.tanggal,
-            ID_Murid: it.ID_Murid,
-            Status_Absen: it.Status_Absen,
-            Nominal_Tagihan: nom,
-            Jurnal_Materi: payload.jurnal || '',
-            Diisi_Oleh: payload.actor || '',
-            Tipe_Peserta: it.Tipe_Peserta || 'Tetap'
-          };
-          if (idx >= 0) db.Absensi[idx] = rec; else db.Absensi.push(rec);
-        });
-        const sesi = db.Jadwal_Sesi.find(s => s.ID_Sesi === payload.idSesi);
-        if (sesi && sesi.Status_Sesi === 'Terjadwal') sesi.Status_Sesi = 'Selesai';
-        log('Isi Absensi', 'Sesi ' + payload.idSesi);
-        saveDemoDb(db);
-        return { saved: (payload.items || []).length };
-      }
-
-      if (action === 'updateStatusMurid') {
-        const m = db.Murid.find(x => x.ID_Murid === payload.ID_Murid);
-        if (m) {
-          m.Status = payload.Status;
-          m.Tgl_Efektif_Nonaktif = payload.Tgl_Efektif_Nonaktif || '';
-        }
-        let corrected = 0;
-        if (payload.applyRetroactive && payload.Tgl_Efektif_Nonaktif && (payload.Status === 'Berhenti' || payload.Status === 'Cuti')) {
-          db.Absensi.forEach(a => {
-            if (a.ID_Murid === payload.ID_Murid && a.Tanggal >= payload.Tgl_Efektif_Nonaktif) {
-              a.Status_Absen = 'Off / Berhenti';
-              a.Nominal_Tagihan = 0;
-              corrected++;
-            }
-          });
-        }
-        log('Ubah Status Murid', (m ? m.Nama : payload.ID_Murid) + ' -> ' + payload.Status + ' (' + corrected + ' absensi dikoreksi)');
-        saveDemoDb(db);
-        return { correctedCount: corrected };
-      }
-
-      if (action === 'pindahKelas') {
-        const m = db.Murid.find(x => x.ID_Murid === payload.ID_Murid);
-        const lama = m ? m.Kelas_Kelompok : '';
-        if (m) {
-          m.Kelas_Kelompok = payload.Kelas_Baru;
-          if (payload.Program_Baru) m.Program = payload.Program_Baru;
-          if (payload.Tarif_Baru !== undefined && payload.Tarif_Baru !== '') m.Tarif_Default = Number(payload.Tarif_Baru);
-        }
-        db.Riwayat_Kelas.push({
-          ID_Riwayat: generateId('RWY'), ID_Murid: payload.ID_Murid, Kelas_Lama: lama, Kelas_Baru: payload.Kelas_Baru,
-          Tgl_Efektif: payload.Tgl_Efektif, Alasan: 'Pindah Kelompok', Tahun_Ajaran: payload.Tahun_Ajaran || ''
-        });
-        log('Pindah Kelas', (m ? m.Nama : '') + ': ' + lama + ' -> ' + payload.Kelas_Baru);
-        saveDemoDb(db);
-        return { ok: true };
-      }
-
-      if (action === 'kenaikanKelasMassal') {
-        (payload.updates || []).forEach(u => {
-          const m = db.Murid.find(x => x.ID_Murid === u.ID_Murid);
-          if (!m) return;
-          const lama = m.Kelas_Kelompok;
-          if (u.Jenjang_Baru !== undefined) m.Jenjang = String(u.Jenjang_Baru);
-          if (u.Kelas_Baru !== undefined) m.Kelas_Kelompok = String(u.Kelas_Baru);
-          if (u.Status_Baru !== undefined) m.Status = u.Status_Baru;
-          db.Riwayat_Kelas.push({
-            ID_Riwayat: generateId('RWY'), ID_Murid: u.ID_Murid, Kelas_Lama: lama, Kelas_Baru: u.Kelas_Baru || lama,
-            Tgl_Efektif: payload.tglEfektif, Alasan: u.Status_Baru === 'Alumni' ? 'Lulus / Alumni' : 'Kenaikan Kelas',
-            Tahun_Ajaran: payload.tahunAjaranBaru || ''
-          });
-        });
-        if (payload.tahunAjaranBaru) db.Setting.Tahun_Ajaran = payload.tahunAjaranBaru;
-        log('Kenaikan Kelas Massal', (payload.updates || []).length + ' murid diproses');
-        saveDemoDb(db);
-        return { processed: (payload.updates || []).length };
-      }
-
-      if (action === 'saveSettings') {
-        db.Setting = { ...db.Setting, ...(payload.settings || {}) };
-        log('Update Pengaturan', 'Pengaturan bimbel diperbarui');
-        saveDemoDb(db);
-        return db.Setting;
-      }
-
-      return {};
+    function writePublicCache(data) {
+      try {
+        localStorage.setItem(STORAGE_KEY_PUBLIC_CACHE, JSON.stringify({
+          gasUrl: STATE.gasUrl,
+          ts: Date.now(),
+          data
+        }));
+      } catch (e) {}
     }
 
     /**
@@ -598,6 +475,10 @@
       const errors = [];
       const warnings = [];
       if (!draft.Hari || !draft.Jam_Mulai || !draft.Jam_Selesai) return { level: 'green', errors, warnings };
+
+      if (timeToMin(draft.Jam_Selesai) <= timeToMin(draft.Jam_Mulai)) {
+        errors.push('Jam selesai harus lebih besar dari jam mulai.');
+      }
 
       const peers = allSessions.filter(s =>
         s.ID_Sesi !== draft.ID_Sesi &&
@@ -625,8 +506,8 @@
       }
 
       const rng = (STATE.data.Ruangan || []).find(x => x.ID_Ruangan === draft.ID_Ruangan);
-      const jmlMurid = (STATE.data.Murid || []).filter(m => m.Status === 'Aktif' && m.Kelas_Kelompok === draft.Kelas_Kelompok).length;
-      if (rng && Number(rng.Kapasitas) > 0 && jmlMurid > Number(rng.Kapasitas)) {
+      const jmlMurid = (STATE.data.Murid || []).filter(m => isActiveMurid(m) && m.Kelas_Kelompok === draft.Kelas_Kelompok).length;
+      if (rng && toNum(rng.Kapasitas) > 0 && jmlMurid > toNum(rng.Kapasitas)) {
         warnings.push(`Kapasitas ${rng.Nama_Ruang} (${rng.Kapasitas} anak) kurang untuk ${jmlMurid} murid aktif`);
       }
 
@@ -643,7 +524,6 @@
 
       sessions.forEach(s => {
         const pgj = (STATE.data.Pengajar || []).find(p => p.ID_Pengajar === s.ID_Pengajar);
-        const rng = (STATE.data.Ruangan || []).find(r => r.ID_Ruangan === s.ID_Ruangan);
 
         if (s.Status_Sesi === 'Kosong / Libur') {
           info.push({ id: s.ID_Sesi, title: `${s.Kelas_Kelompok} (${s.Hari} ${s.Jam_Mulai})`, desc: `Status Kosong/Libur (${s.Catatan || 'tanpa catatan'}) — pertimbangkan buat kelas pengganti.` });
@@ -674,36 +554,67 @@
      * =========================================================================
      */
     async function initApp() {
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeModal();
+      });
+
       if (STATE.isPublicMode) {
         await renderPublicMode();
         return;
       }
+
       try {
         const saved = localStorage.getItem(STORAGE_KEY_SESSION);
-        if (saved) {
+        if (saved && STATE.gasUrl) {
           const parsed = JSON.parse(saved);
-          STATE.user = parsed.user;
-          STATE.isDemo = parsed.isDemo;
-          await refreshData();
-          STATE.currentTab = STATE.user.Role === 'Admin' ? 'dashboard' : 'jadwal';
-          renderAppShell();
-          return;
+          if (parsed && parsed.user && parsed.token) {
+            STATE.user = parsed.user;
+            STATE.token = parsed.token;
+            STATE.currentTab = STATE.user.Role === 'Admin' ? 'dashboard' : 'jadwal';
+
+            // 1) Tampilkan cache instan (SWR) agar halaman langsung muncul tanpa menunggu GAS
+            const cachedData = readSwrCache();
+            if (cachedData) {
+              applyLoadedData(cachedData);
+              STATE.isSyncing = true;
+              renderAppShell();
+              // 2) Sinkronkan data terbaru di latar belakang
+              refreshData(true).then(() => {
+                STATE.isSyncing = false;
+                if (STATE.user) renderAppShell();
+              }).catch(err => {
+                STATE.isSyncing = false;
+                if (STATE.user) renderAppShell();
+                showToast(err.message, 'warning');
+              });
+              return;
+            }
+
+            await refreshData(false);
+            renderAppShell();
+            return;
+          }
         }
-      } catch (e) {}
+      } catch (e) {
+        localStorage.removeItem(STORAGE_KEY_SESSION);
+      }
+
       renderLoginPage();
     }
 
-    async function refreshData() {
-      const data = await apiPost('getAllData', {
-        role: STATE.user.Role,
-        idPengajar: STATE.user.ID_Pengajar
-      });
-      STATE.data = data;
+    function applyLoadedData(data) {
+      STATE.data = data || {};
       const weeks = getUniqueWeeks();
-      if (!STATE.filters.week) {
+      if (!STATE.filters.week || !weeks.includes(STATE.filters.week)) {
         STATE.filters.week = (data.Setting && data.Setting.Periode_Minggu) || weeks[0] || 'Minggu 1';
       }
       if (!STATE.filters.absenWeek) STATE.filters.absenWeek = STATE.filters.week;
+    }
+
+    async function refreshData(silent = false) {
+      const data = await apiPost('getAllData', {}, { silent, loadingText: 'Memuat data Bimbel...' });
+      applyLoadedData(data);
+      writeSwrCache(data);
     }
 
     function getUniqueWeeks() {
@@ -715,14 +626,16 @@
 
     function logout() {
       localStorage.removeItem(STORAGE_KEY_SESSION);
+      localStorage.removeItem(STORAGE_KEY_CACHE);
       STATE.user = null;
+      STATE.token = '';
       STATE.data = null;
       renderLoginPage();
     }
 
     /**
      * =========================================================================
-     * 1. HALAMAN LOGIN & MODE PUBLIK
+     * 1. HALAMAN LOGIN (PRODUCTION) & MODE PUBLIK
      * =========================================================================
      */
     function renderLoginPage() {
@@ -736,9 +649,9 @@
               </div>
               <h1 class="text-2xl font-extrabold tracking-tight">BIMBEL PLATINUM</h1>
               <p class="text-indigo-200 text-xs mt-1">Sistem Manajemen Jadwal, Absensi & Keuangan</p>
-              <div class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium ${connected ? 'bg-emerald-500/20 text-emerald-100 border border-emerald-400/30' : 'bg-amber-500/20 text-amber-100 border border-amber-400/30'}">
-                <span class="w-2 h-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-amber-400'}"></span>
-                ${connected ? 'Terhubung ke Google Sheets (GAS)' : 'Mode Demo Lokal (Belum Set URL GAS)'}
+              <div class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium ${connected ? 'bg-emerald-500/20 text-emerald-100 border border-emerald-400/30' : 'bg-rose-500/20 text-rose-100 border border-rose-400/30'}">
+                <span class="w-2 h-2 rounded-full ${connected ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
+                ${connected ? 'Server Aktif & Terhubung' : 'Server Sedang Dalam Pemeliharaan'}
               </div>
             </div>
 
@@ -746,56 +659,39 @@
               <form id="login-form" class="space-y-4">
                 <div>
                   <label class="block text-xs font-semibold text-slate-600 mb-1.5">Username</label>
-                  <input id="login-user" type="text" required placeholder="Contoh: admin atau tia" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" />
+                  <input id="login-user" type="text" autocomplete="username" required placeholder="Masukkan username" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" />
                 </div>
                 <div>
                   <label class="block text-xs font-semibold text-slate-600 mb-1.5">Password</label>
-                  <input id="login-pass" type="password" required placeholder="Masukkan password" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" />
+                  <input id="login-pass" type="password" autocomplete="current-password" required placeholder="Masukkan password" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" />
                 </div>
-                <button type="submit" class="w-full py-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-semibold text-sm shadow-md shadow-indigo-200 transition">
+                <button type="submit" ${!connected ? 'disabled' : ''} class="w-full py-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm shadow-md shadow-indigo-200 transition">
                   Masuk ke Aplikasi
                 </button>
               </form>
 
-              <div class="relative flex items-center py-1">
-                <div class="flex-grow border-t border-slate-200"></div>
-                <span class="px-3 text-xs text-slate-400 font-medium">Akses Cepat Demo</span>
-                <div class="flex-grow border-t border-slate-200"></div>
-              </div>
-
-              <div class="grid grid-cols-2 gap-2.5">
-                <button onclick="quickDemoLogin('Admin')" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 text-xs font-semibold border border-slate-200 transition flex items-center justify-center gap-1.5">
-                  <i data-lucide="shield-check" class="w-4 h-4"></i> Demo Admin
-                </button>
-                <button onclick="quickDemoLogin('Pengajar')" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 text-xs font-semibold border border-slate-200 transition flex items-center justify-center gap-1.5">
-                  <i data-lucide="user-check" class="w-4 h-4"></i> Demo Pengajar
-                </button>
-              </div>
-
-              <div class="pt-2 border-t border-slate-100 flex flex-col gap-2">
-                <button onclick="openGasUrlModal()" class="w-full py-2 rounded-xl text-xs font-medium text-indigo-700 hover:bg-indigo-50 transition flex items-center justify-center gap-1.5">
-                  <i data-lucide="link" class="w-3.5 h-3.5"></i> ${connected ? 'Ubah URL Web App GAS' : 'Hubungkan ke Google Sheets (Tempel URL GAS)'}
-                </button>
-                <a href="?mode=public" class="w-full py-2 rounded-xl text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition flex items-center justify-center gap-1.5">
-                  <i data-lucide="calendar" class="w-3.5 h-3.5"></i> Lihat Jadwal Publik (Tanpa Login)
+              <div class="pt-3 border-t border-slate-100 flex flex-col gap-2">
+                <a href="?mode=public" class="w-full py-2.5 rounded-xl text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition flex items-center justify-center gap-1.5">
+                  <i data-lucide="calendar" class="w-4 h-4"></i> Lihat Jadwal Publik (Tanpa Login)
                 </a>
               </div>
             </div>
           </div>
         </div>
       `;
-      lucide.createIcons();
+      refreshIcons();
 
       document.getElementById('login-form').onsubmit = async (e) => {
         e.preventDefault();
         const username = document.getElementById('login-user').value.trim();
         const password = document.getElementById('login-pass').value;
         try {
-          STATE.isDemo = !STATE.gasUrl;
-          const user = await apiPost('login', { username, password });
+          const res = await apiPost('login', { username, password }, { loadingText: 'Memverifikasi akun...' });
+          const { token, ...user } = res;
           STATE.user = user;
-          localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user, isDemo: STATE.isDemo }));
-          await refreshData();
+          STATE.token = token || '';
+          localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user, token: STATE.token }));
+          await refreshData(false);
           STATE.currentTab = user.Role === 'Admin' ? 'dashboard' : 'jadwal';
           renderAppShell();
           showToast('Selamat datang, ' + user.Nama_Tampil + '!');
@@ -805,53 +701,56 @@
       };
     }
 
-    async function quickDemoLogin(role) {
-      STATE.isDemo = true;
-      const db = loadDemoDb();
-      const u = role === 'Admin' ? db.Users[0] : db.Users[1];
-      STATE.user = { ID_User: u.ID_User, Username: u.Username, Role: u.Role, ID_Pengajar: u.ID_Pengajar, Nama_Tampil: u.Nama_Tampil };
-      localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user: STATE.user, isDemo: true }));
-      await refreshData();
-      STATE.currentTab = role === 'Admin' ? 'dashboard' : 'jadwal';
-      renderAppShell();
-      showToast('Masuk sebagai ' + STATE.user.Nama_Tampil + ' (Mode Demo)', 'info');
-    }
-
-    function openGasUrlModal() {
-      openModal(`
-        <div class="p-6">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg font-bold text-slate-900">Hubungkan ke Google Sheets (GAS)</h3>
-            <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
-          </div>
-          <p class="text-xs text-slate-600 mb-3">Tempel URL Web App dari Google Apps Script (berawalan <code class="bg-slate-100 px-1 rounded">https://script.google.com/macros/s/.../exec</code>). Kosongkan jika ingin memakai Mode Demo lokal.</p>
-          <input id="inp-gas-url" type="url" value="${esc(STATE.gasUrl)}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm mb-4 focus:ring-2 focus:ring-indigo-500 outline-none" />
-          <div class="flex justify-end gap-2">
-            <button onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-sm font-medium text-slate-700">Batal</button>
-            <button onclick="saveGasUrlFromModal()" class="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold">Simpan URL</button>
-          </div>
-        </div>
-      `, 'max-w-lg');
-    }
-
-    function saveGasUrlFromModal() {
-      const val = document.getElementById('inp-gas-url').value.trim();
-      STATE.gasUrl = val;
-      if (val) localStorage.setItem(STORAGE_KEY_URL, val);
-      else localStorage.removeItem(STORAGE_KEY_URL);
-      closeModal();
-      showToast(val ? 'URL GAS tersimpan! Silakan login.' : 'Beralih ke Mode Demo lokal.', 'success');
-      if (!STATE.user) renderLoginPage();
-    }
-
     async function renderPublicMode() {
+      if (!STATE.gasUrl) {
+        document.getElementById('app').innerHTML = `
+          <div class="min-h-screen flex items-center justify-center p-6">
+            <div class="bg-white rounded-2xl p-6 max-w-md text-center shadow border border-slate-200 space-y-3">
+              <p class="font-bold text-slate-900">URL Server Belum Diatur</p>
+              <p class="text-xs text-slate-600">Hubungi Admin untuk mengatur URL Google Apps Script.</p>
+              <a href="${window.location.pathname}" class="inline-block px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Kembali ke Login</a>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // Tampilkan cache publik instan jika ada, lalu perbarui diam-diam
+      const cached = readPublicCache();
+      if (cached) {
+        STATE.data = cached;
+        STATE.filters.week = cached.Setting?.Periode_Minggu || getUniqueWeeks()[0] || 'Minggu 1';
+        renderPublicScheduleView();
+        apiGetPublic(true).then(fresh => {
+          STATE.data = fresh;
+          writePublicCache(fresh);
+          if (!getUniqueWeeks().includes(STATE.filters.week)) {
+            STATE.filters.week = fresh.Setting?.Periode_Minggu || getUniqueWeeks()[0] || 'Minggu 1';
+          }
+          renderPublicScheduleView();
+        }).catch(() => {});
+        return;
+      }
+
       try {
-        const data = await apiGetPublic();
+        const data = await apiGetPublic(false);
         STATE.data = data;
+        writePublicCache(data);
         STATE.filters.week = data.Setting?.Periode_Minggu || getUniqueWeeks()[0] || 'Minggu 1';
         renderPublicScheduleView();
       } catch (err) {
-        document.getElementById('app').innerHTML = `<div class="p-8 text-center text-rose-600 font-semibold">Gagal memuat jadwal publik: ${esc(err.message)}</div>`;
+        document.getElementById('app').innerHTML = `
+          <div class="min-h-screen flex items-center justify-center p-6">
+            <div class="bg-white rounded-2xl p-6 max-w-md text-center shadow border border-rose-200 space-y-3">
+              <p class="font-bold text-rose-600">Gagal Memuat Jadwal Publik</p>
+              <p class="text-xs text-slate-600">${esc(err.message)}</p>
+              <div class="flex justify-center gap-2">
+                <button onclick="renderPublicMode()" class="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Coba Lagi</button>
+                <a href="${window.location.pathname}" class="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-semibold">Ke Halaman Login</a>
+              </div>
+            </div>
+          </div>
+        `;
       }
     }
 
@@ -889,7 +788,7 @@
           </main>
         </div>
       `;
-      lucide.createIcons();
+      refreshIcons();
     }
 
     /**
@@ -921,11 +820,13 @@
           <!-- Sidebar -->
           <aside class="fixed lg:static inset-y-0 left-0 z-40 w-64 bg-slate-900 text-slate-200 flex flex-col transform transition-transform duration-200 ${STATE.sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}">
             <div class="p-5 border-b border-slate-800 flex items-center justify-between">
-              <div class="flex items-center gap-3">
-                <div class="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center text-white font-extrabold shadow">BP</div>
-                <div>
-                  <h2 class="text-sm font-extrabold text-white tracking-tight">${esc(STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM')}</h2>
-                  <p class="text-[11px] text-slate-400">${STATE.isDemo ? 'Mode Demo Lokal' : 'Live Google Sheets'}</p>
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center text-white font-extrabold shadow shrink-0">BP</div>
+                <div class="min-w-0">
+                  <h2 class="text-sm font-extrabold text-white tracking-tight truncate">${esc(STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM')}</h2>
+                  <p class="text-[11px] text-emerald-400 flex items-center gap-1">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span> Live Google Sheets
+                  </p>
                 </div>
               </div>
               <button onclick="toggleSidebar(false)" class="lg:hidden text-slate-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
@@ -942,7 +843,7 @@
 
             <div class="p-4 border-t border-slate-800">
               <div class="flex items-center gap-3 mb-3">
-                <div class="w-9 h-9 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center font-bold text-sm border border-indigo-500/30">
+                <div class="w-9 h-9 rounded-full bg-indigo-500/20 text-indigo-300 flex items-center justify-center font-bold text-sm border border-indigo-500/30 shrink-0">
                   ${esc((STATE.user.Nama_Tampil || 'U').slice(0, 2).toUpperCase())}
                 </div>
                 <div class="min-w-0">
@@ -967,8 +868,9 @@
                 </div>
               </div>
               <div class="flex items-center gap-2">
+                ${STATE.isSyncing ? `<span class="text-[11px] font-medium text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full hidden sm:inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-indigo-600 animate-pulse"></span>Menyinkronkan...</span>` : ''}
                 <button onclick="handleManualRefresh()" class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5" title="Muat Ulang Data">
-                  <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Refresh</span>
+                  <i data-lucide="refresh-cw" class="w-3.5 h-3.5 ${STATE.isSyncing ? 'animate-spin' : ''}"></i> <span class="hidden sm:inline">Refresh</span>
                 </button>
               </div>
             </header>
@@ -978,7 +880,7 @@
         </div>
       `;
       renderCurrentTab();
-      lucide.createIcons();
+      refreshIcons();
     }
 
     function toggleSidebar(open) {
@@ -994,7 +896,7 @@
 
     async function handleManualRefresh() {
       try {
-        await refreshData();
+        await refreshData(false);
         renderAppShell();
         showToast('Data berhasil diperbarui!');
       } catch (e) {
@@ -1015,7 +917,7 @@
         case 'pengaturan': el.innerHTML = renderPengaturanHTML(); break;
         case 'rekap_pengajar': el.innerHTML = renderRekapPengajarHTML(); break;
       }
-      lucide.createIcons();
+      refreshIcons();
     }
 
     /**
@@ -1025,12 +927,12 @@
      */
     function renderDashboardHTML() {
       const muridAktif = (STATE.data.Murid || []).filter(m => m.Status === 'Aktif');
-      const muridPerluLengkapi = muridAktif.filter(m => Number(m.Tarif_Default || 0) === 0 || (m.Preferensi_Waktu || '').includes('PERLU DILENGKAPI'));
+      const muridPerluLengkapi = muridAktif.filter(m => toNum(m.Tarif_Default) === 0 || (m.Preferensi_Waktu || '').includes('PERLU DILENGKAPI'));
       const sesiMingguIni = (STATE.data.Jadwal_Sesi || []).filter(s => s.Minggu_Ke === STATE.filters.week && s.Status_Sesi !== 'Kosong / Libur');
       const ym = STATE.filters.bulan;
 
       const absBulan = (STATE.data.Absensi || []).filter(a => String(a.Tanggal || '').startsWith(ym) && BILLABLE_STATUSES.includes(a.Status_Absen));
-      const estPemasukan = absBulan.reduce((sum, a) => sum + Number(a.Nominal_Tagihan || 0), 0);
+      const estPemasukan = absBulan.reduce((sum, a) => sum + toNum(a.Nominal_Tagihan), 0);
 
       const feeSummary = calculateTeacherFees(ym);
       const estFee = feeSummary.reduce((sum, f) => sum + f.totalFee, 0);
@@ -1047,12 +949,12 @@
                 <p class="text-xs text-amber-800 mt-0.5">${muridPerluLengkapi.map(m => esc(m.Nama)).join(', ')} — lengkapi nomor WA & tarif agar tagihan otomatis terhitung.</p>
               </div>
             </div>
-            <button onclick="openMuridModal('${muridPerluLengkapi[0].ID_Murid}')" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">Lengkapi Data</button>
+            <button onclick="openMuridModal('${esc(muridPerluLengkapi[0].ID_Murid)}')" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold">Lengkapi Data</button>
           </div>
         ` : ''}
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
+          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
             <div class="flex items-center justify-between mb-2">
               <span class="text-xs font-semibold text-slate-500">Murid Aktif</span>
               <span class="p-2 rounded-xl bg-indigo-50 text-indigo-600"><i data-lucide="users" class="w-4 h-4"></i></span>
@@ -1060,7 +962,7 @@
             <p class="text-2xl font-extrabold text-slate-900">${muridAktif.length}</p>
             <p class="text-xs text-slate-500 mt-1">Total terdaftar: ${(STATE.data.Murid || []).length} murid</p>
           </div>
-          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
+          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
             <div class="flex items-center justify-between mb-2">
               <span class="text-xs font-semibold text-slate-500">Sesi (${esc(STATE.filters.week)})</span>
               <span class="p-2 rounded-xl bg-sky-50 text-sky-600"><i data-lucide="calendar-check" class="w-4 h-4"></i></span>
@@ -1068,7 +970,7 @@
             <p class="text-2xl font-extrabold text-slate-900">${sesiMingguIni.length}</p>
             <p class="text-xs text-slate-500 mt-1">Selesai: ${sesiMingguIni.filter(s => s.Status_Sesi === 'Selesai').length} sesi</p>
           </div>
-          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
+          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
             <div class="flex items-center justify-between mb-2">
               <span class="text-xs font-semibold text-slate-500">Est. Pemasukan (${ym})</span>
               <span class="p-2 rounded-xl bg-emerald-50 text-emerald-600"><i data-lucide="trending-up" class="w-4 h-4"></i></span>
@@ -1076,7 +978,7 @@
             <p class="text-2xl font-extrabold text-emerald-700">${formatRp(estPemasukan)}</p>
             <p class="text-xs text-slate-500 mt-1">Dari ${absBulan.length} kehadiran tertagih</p>
           </div>
-          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
+          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
             <div class="flex items-center justify-between mb-2">
               <span class="text-xs font-semibold text-slate-500">Est. Fee Pengajar (${ym})</span>
               <span class="p-2 rounded-xl bg-purple-50 text-purple-600"><i data-lucide="wallet" class="w-4 h-4"></i></span>
@@ -1087,7 +989,7 @@
         </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <h3 class="text-sm font-bold text-slate-900">Tagihan Belum Lunas (${ym})</h3>
               <button onclick="switchTab('keuangan')" class="text-xs font-semibold text-indigo-600 hover:underline">Lihat Semua</button>
@@ -1109,30 +1011,31 @@
             </div>
           </div>
 
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <h3 class="text-sm font-bold text-slate-900">Sesi Terjadwal (${esc(STATE.filters.week)})</h3>
               <button onclick="switchTab('absensi')" class="text-xs font-semibold text-indigo-600 hover:underline">Isi Absensi</button>
             </div>
             <div class="divide-y divide-slate-100">
-              ${sesiMingguIni.slice(0, 5).map(s => {
-                const pgj = (STATE.data.Pengajar || []).find(p => p.ID_Pengajar === s.ID_Pengajar);
-                const rng = (STATE.data.Ruangan || []).find(r => r.ID_Ruangan === s.ID_Ruangan);
-                return `
-                  <div class="px-5 py-3 flex items-center justify-between gap-3">
-                    <div class="flex items-center gap-3">
-                      <span class="w-3 h-8 rounded-full" style="background:${pgj?.Warna_Hex || '#cbd5e1'}"></span>
-                      <div>
-                        <p class="text-sm font-semibold text-slate-800">${esc(s.Kelas_Kelompok)} — ${esc(s.Mapel)}</p>
-                        <p class="text-xs text-slate-500">${esc(s.Hari)}, ${esc(s.Jam_Mulai)}-${esc(s.Jam_Selesai)} • ${esc(pgj?.Nama || '-')} (${esc(rng?.Nama_Ruang || '-')})</p>
+              ${sesiMingguIni.length === 0 ? `<p class="p-5 text-xs text-slate-500 text-center">Belum ada sesi terjadwal untuk ${esc(STATE.filters.week)}.</p>` :
+                sesiMingguIni.slice(0, 5).map(s => {
+                  const pgj = (STATE.data.Pengajar || []).find(p => p.ID_Pengajar === s.ID_Pengajar);
+                  const rng = (STATE.data.Ruangan || []).find(r => r.ID_Ruangan === s.ID_Ruangan);
+                  return `
+                    <div class="px-5 py-3 flex items-center justify-between gap-3">
+                      <div class="flex items-center gap-3 min-w-0">
+                        <span class="w-3 h-8 rounded-full shrink-0" style="background:${esc(pgj?.Warna_Hex || '#cbd5e1')}"></span>
+                        <div class="min-w-0">
+                          <p class="text-sm font-semibold text-slate-800 truncate">${esc(s.Kelas_Kelompok)} — ${esc(s.Mapel)}</p>
+                          <p class="text-xs text-slate-500 truncate">${esc(s.Hari)}, ${esc(s.Jam_Mulai)}-${esc(s.Jam_Selesai)} • ${esc(pgj?.Nama || '-')} (${esc(rng?.Nama_Ruang || '-')})</p>
+                        </div>
                       </div>
+                      <button onclick="openAbsensiModal('${esc(s.ID_Sesi)}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 ${s.Status_Sesi === 'Selesai' ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'} hover:opacity-80">
+                        ${s.Status_Sesi === 'Selesai' ? 'Edit Absen' : 'Absen'}
+                      </button>
                     </div>
-                    <button onclick="openAbsensiModal('${s.ID_Sesi}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${s.Status_Sesi === 'Selesai' ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'} hover:opacity-80">
-                      ${s.Status_Sesi === 'Selesai' ? 'Edit Absen' : 'Absen'}
-                    </button>
-                  </div>
-                `;
-              }).join('')}
+                  `;
+                }).join('')}
             </div>
           </div>
         </div>
@@ -1148,7 +1051,7 @@
       const isAdmin = STATE.user.Role === 'Admin';
       const weeks = getUniqueWeeks();
       return `
-        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-4">
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div class="flex flex-wrap items-center gap-2">
               <select onchange="STATE.filters.week=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-medium">
@@ -1203,7 +1106,7 @@
         </div>
 
         <!-- Area Cetak / Export Jadwal -->
-        <div class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-xs overflow-x-auto">
+        <div class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm overflow-x-auto">
           <div id="schedule-export-area" class="bg-white p-2 min-w-[780px]">
             ${buildScheduleTableHTML(!isAdmin)}
           </div>
@@ -1224,7 +1127,6 @@
       const rngMap = {};
       (STATE.data.Ruangan || []).forEach(r => rngMap[r.ID_Ruangan] = r);
 
-      // Kelompokkan berdasarkan Kategori -> Kelas_Kelompok
       const grouped = {};
       sessions.forEach(s => {
         const kat = s.Kategori || 'Lainnya';
@@ -1271,16 +1173,16 @@
                               const bg = isLibur ? '#e2e8f0' : (pgj?.Warna_Hex || '#f1f5f9');
                               const fg = isLibur ? '#64748b' : getContrastColor(bg);
                               return `
-                                <div ${readOnly ? '' : `onclick="openSesiModal('${s.ID_Sesi}')"`}
+                                <div ${readOnly ? '' : `onclick="openSesiModal('${esc(s.ID_Sesi)}')"`}
                                      class="schedule-cell rounded p-1.5 text-center ${readOnly ? '' : 'cursor-pointer'} ${isLibur ? 'opacity-75 border border-dashed border-slate-400' : ''}"
-                                     style="background:${bg}; color:${fg};">
+                                     style="background:${esc(bg)}; color:${esc(fg)};">
                                   <div class="font-bold leading-tight ${isLibur ? 'line-through' : ''}">${esc(s.Mapel)}</div>
                                   <div class="text-[10px] font-medium opacity-90">${esc(s.Jam_Mulai)}–${esc(s.Jam_Selesai)}</div>
                                   <div class="mt-0.5 flex items-center justify-center gap-1 flex-wrap">
-                                    ${rng ? `<span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-black/15">${esc(rng.Nama_Ruang)}</span>` : ''}
-                                    ${isLibur ? `<span class="text-[9px] font-extrabold px-1 rounded bg-rose-600 text-white">LIBUR</span>` : ''}
+                                    ${rng ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-black/15">${esc(rng.Nama_Ruang)}</span>` : ''}
+                                    ${isLibur ? `<span class="text-[9px] font-extrabold px-1 py-0.5 rounded bg-rose-600 text-white">LIBUR</span>` : ''}
                                   </div>
-                                  ${!readOnly && isLibur ? `<button onclick="event.stopPropagation(); createReplacementSession('${s.ID_Sesi}')" class="mt-1 text-[9px] underline font-bold text-indigo-700 bg-white/80 px-1.5 rounded">Buat Pengganti</button>` : ''}
+                                  ${!readOnly && isLibur ? `<button onclick="event.stopPropagation(); createReplacementSession('${esc(s.ID_Sesi)}')" class="mt-1 text-[9px] underline font-bold text-indigo-700 bg-white/80 px-1.5 py-0.5 rounded">Buat Pengganti</button>` : ''}
                                 </div>
                               `;
                             }).join('')}
@@ -1312,11 +1214,11 @@
     function openSesiModal(idSesi = '') {
       const existing = (STATE.data.Jadwal_Sesi || []).find(s => s.ID_Sesi === idSesi);
       const s = existing || {
-        ID_Sesi: '', Minggu_Ke: STATE.filters.week, Tanggal: new Date().toISOString().slice(0, 10),
+        ID_Sesi: '', Minggu_Ke: STATE.filters.week, Tanggal: getTodayWIB(),
         Hari: 'Senin', Jam_Mulai: '14:30', Jam_Selesai: '16:00', Kategori: 'Reguler SD',
         Kelas_Kelompok: '', Mapel: '', ID_Pengajar: '', ID_Ruangan: '', Status_Sesi: 'Terjadwal', Catatan: ''
       };
-      const uniqueClasses = Array.from(new Set((STATE.data.Murid || []).filter(m => m.Status === 'Aktif').map(m => m.Kelas_Kelompok))).sort();
+      const uniqueClasses = Array.from(new Set((STATE.data.Murid || []).filter(isActiveMurid).map(m => m.Kelas_Kelompok))).sort();
 
       openModal(`
         <div class="p-6">
@@ -1377,7 +1279,7 @@
               <label class="block text-xs font-semibold text-slate-600 mb-1">Ruangan / Online</label>
               <select name="ID_Ruangan" onchange="updateSesiValidationUI()" class="w-full px-3 py-2 rounded-xl border border-slate-300">
                 <option value="">-- Pilih Ruangan --</option>
-                ${(STATE.data.Ruangan || []).map(r => `<option value="${esc(r.ID_Ruangan)}" ${s.ID_Ruangan === r.ID_Ruangan ? 'selected' : ''}>${esc(r.Nama_Ruang)} (${esc(r.Tipe)}, Kap: ${r.Kapasitas})</option>`).join('')}
+                ${(STATE.data.Ruangan || []).map(r => `<option value="${esc(r.ID_Ruangan)}" ${s.ID_Ruangan === r.ID_Ruangan ? 'selected' : ''}>${esc(r.Nama_Ruang)} (${esc(r.Tipe)}, Kap: ${esc(r.Kapasitas)})</option>`).join('')}
               </select>
             </div>
             <div>
@@ -1391,7 +1293,7 @@
               <input name="Catatan" value="${esc(s.Catatan)}" placeholder="Alasan libur / info tambahan" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
             </div>
             <div class="sm:col-span-2 flex items-center justify-between pt-3 border-t border-slate-100">
-              ${existing ? `<button type="button" onclick="deleteSesi('${s.ID_Sesi}')" class="px-3.5 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-semibold">Hapus Sesi</button>` : '<span></span>'}
+              ${existing ? `<button type="button" onclick="deleteSesi('${esc(s.ID_Sesi)}')" class="px-3.5 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-semibold">Hapus Sesi</button>` : '<span></span>'}
               <div class="flex gap-2">
                 <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700">Batal</button>
                 <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold">Simpan Sesi</button>
@@ -1407,7 +1309,7 @@
         const fd = Object.fromEntries(new FormData(e.target).entries());
         try {
           await apiPost('upsertRow', { sheet: 'Jadwal_Sesi', data: fd, actor: STATE.user.Nama_Tampil });
-          await refreshData();
+          await refreshData(false);
           closeModal();
           renderCurrentTab();
           showToast('Sesi jadwal berhasil disimpan!');
@@ -1423,18 +1325,18 @@
       const val = evaluateSessionValidation(fd, STATE.data.Jadwal_Sesi || []);
 
       if (val.level === 'red') {
-        box.innerHTML = `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800"><strong class="font-bold">🔴 Bentrok Keras:</strong><ul class="list-disc ml-4 mt-1">${val.errors.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
+        box.innerHTML = `<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800"><strong class="font-bold">Bentrok Keras:</strong><ul class="list-disc ml-4 mt-1">${val.errors.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>`;
       } else if (val.level === 'yellow') {
-        box.innerHTML = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800"><strong class="font-bold">🟡 Peringatan (Boleh Di-override):</strong><ul class="list-disc ml-4 mt-1">${val.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>`;
+        box.innerHTML = `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800"><strong class="font-bold">Peringatan (Boleh Di-override):</strong><ul class="list-disc ml-4 mt-1">${val.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>`;
       } else {
-        box.innerHTML = `<div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">🟢 Slot aman — tidak ada bentrok pengajar, ruangan, maupun kelas.</div>`;
+        box.innerHTML = `<div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium">Slot aman — tidak ada bentrok pengajar, ruangan, maupun kelas.</div>`;
       }
     }
 
     function deleteSesi(id) {
-      openConfirmModal('Hapus Sesi Jadwal?', 'Sesi ini akan dihapus dari jadwal.', async () => {
+      openConfirmModal('Hapus Sesi Jadwal?', 'Sesi ini akan dihapus permanen dari Spreadsheet.', async () => {
         await apiPost('deleteRow', { sheet: 'Jadwal_Sesi', id, actor: STATE.user.Nama_Tampil });
-        await refreshData();
+        await refreshData(false);
         renderCurrentTab();
         showToast('Sesi berhasil dihapus.');
       });
@@ -1475,33 +1377,33 @@
             <div class="space-y-4">
               ${res.critical.length > 0 ? `
                 <div>
-                  <h4 class="text-xs font-bold text-rose-700 uppercase mb-2">🔴 Error Kritis (${res.critical.length})</h4>
+                  <h4 class="text-xs font-bold text-rose-700 uppercase mb-2">Error Kritis (${res.critical.length})</h4>
                   <div class="space-y-2">${res.critical.map(c => `
                     <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3">
                       <div class="text-xs"><p class="font-bold text-rose-900">${esc(c.title)}</p><p class="text-rose-700">${esc(c.desc)}</p></div>
-                      <button onclick="openSesiModal('${c.id}')" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold shrink-0">Perbaiki</button>
+                      <button onclick="openSesiModal('${esc(c.id)}')" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold shrink-0">Perbaiki</button>
                     </div>
                   `).join('')}</div>
                 </div>
               ` : ''}
               ${res.warnings.length > 0 ? `
                 <div>
-                  <h4 class="text-xs font-bold text-amber-700 uppercase mb-2">🟡 Peringatan (${res.warnings.length})</h4>
+                  <h4 class="text-xs font-bold text-amber-700 uppercase mb-2">Peringatan (${res.warnings.length})</h4>
                   <div class="space-y-2">${res.warnings.map(w => `
                     <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3">
                       <div class="text-xs"><p class="font-bold text-amber-900">${esc(w.title)}</p><p class="text-amber-700">${esc(w.desc)}</p></div>
-                      <button onclick="openSesiModal('${w.id}')" class="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold shrink-0">Perbaiki</button>
+                      <button onclick="openSesiModal('${esc(w.id)}')" class="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold shrink-0">Perbaiki</button>
                     </div>
                   `).join('')}</div>
                 </div>
               ` : ''}
               ${res.info.length > 0 ? `
                 <div>
-                  <h4 class="text-xs font-bold text-sky-700 uppercase mb-2">🔵 Info & Kelengkapan (${res.info.length})</h4>
+                  <h4 class="text-xs font-bold text-sky-700 uppercase mb-2">Info & Kelengkapan (${res.info.length})</h4>
                   <div class="space-y-2">${res.info.map(i => `
                     <div class="p-3 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-between gap-3">
                       <div class="text-xs"><p class="font-bold text-sky-900">${esc(i.title)}</p><p class="text-sky-700">${esc(i.desc)}</p></div>
-                      <button onclick="openSesiModal('${i.id}')" class="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold shrink-0">Perbaiki</button>
+                      <button onclick="openSesiModal('${esc(i.id)}')" class="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-semibold shrink-0">Perbaiki</button>
                     </div>
                   `).join('')}</div>
                 </div>
@@ -1528,6 +1430,10 @@
               <label class="block text-xs font-semibold text-slate-600 mb-1">Nama Minggu Baru</label>
               <input name="dst" required placeholder="Contoh: Minggu 2 (8-13 Des)" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
             </div>
+            <label class="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-200 cursor-pointer">
+              <input type="checkbox" name="shift7" checked />
+              <span>Geser tanggal sesi otomatis <strong>+7 hari</strong> (agar rekap bulanan tetap akurat)</span>
+            </label>
             <div class="flex justify-end gap-2 pt-3">
               <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
               <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Duplikat Sekarang</button>
@@ -1538,22 +1444,32 @@
 
       document.getElementById('form-dup').onsubmit = async (e) => {
         e.preventDefault();
-        const fd = Object.fromEntries(new FormData(e.target).entries());
-        const srcRows = (STATE.data.Jadwal_Sesi || []).filter(s => s.Minggu_Ke === fd.src).map(s => ({
-          ...s, ID_Sesi: '', Minggu_Ke: fd.dst, Status_Sesi: 'Terjadwal', Catatan: ''
+        const f = e.target;
+        const src = f.src.value;
+        const dst = f.dst.value.trim();
+        const shift7 = f.shift7.checked;
+        const srcRows = (STATE.data.Jadwal_Sesi || []).filter(s => s.Minggu_Ke === src).map(s => ({
+          ...s,
+          ID_Sesi: '',
+          Minggu_Ke: dst,
+          Tanggal: shift7 ? addDaysToDateStr(s.Tanggal, 7) : s.Tanggal,
+          Status_Sesi: 'Terjadwal',
+          Catatan: ''
         }));
         if (srcRows.length === 0) return showToast('Tidak ada sesi di minggu sumber.', 'warning');
-        await apiPost('saveJadwalBatch', { rows: srcRows, replaceWeek: fd.dst, actor: STATE.user.Nama_Tampil });
-        STATE.filters.week = fd.dst;
-        await refreshData();
-        closeModal();
-        renderCurrentTab();
-        showToast(`${srcRows.length} sesi berhasil diduplikat ke ${fd.dst}!`);
+        try {
+          await apiPost('saveJadwalBatch', { rows: srcRows, replaceWeek: dst, actor: STATE.user.Nama_Tampil });
+          STATE.filters.week = dst;
+          await refreshData(false);
+          closeModal();
+          renderCurrentTab();
+          showToast(`${srcRows.length} sesi berhasil diduplikat ke ${dst}!`);
+        } catch (err) { showToast(err.message, 'error'); }
       };
     }
 
     function openAutoSchedulerModal() {
-      const activeClasses = Array.from(new Set((STATE.data.Murid || []).filter(m => m.Status === 'Aktif').map(m => m.Kelas_Kelompok))).sort();
+      const activeClasses = Array.from(new Set((STATE.data.Murid || []).filter(isActiveMurid).map(m => m.Kelas_Kelompok))).sort();
       openModal(`
         <div class="p-6 max-h-[85vh] overflow-y-auto">
           <div class="flex items-center justify-between mb-3">
@@ -1574,7 +1490,7 @@
           <div class="mb-4">
             <label class="block text-xs font-semibold text-slate-600 mb-1.5">Pilih Kelas Aktif (${activeClasses.length}):</label>
             <div class="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-2 bg-slate-50 rounded-xl border border-slate-200">
-              ${activeClasses.map(c => `
+              ${activeClasses.length === 0 ? `<span class="text-xs text-slate-400 p-1">Belum ada murid aktif.</span>` : activeClasses.map(c => `
                 <label class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white rounded-lg border border-slate-200 text-xs font-medium cursor-pointer">
                   <input type="checkbox" class="auto-cls-cb" value="${esc(c)}" checked /> ${esc(c)}
                 </label>
@@ -1592,13 +1508,13 @@
       const defaultMapel = document.getElementById('auto-mapel').value.trim() || 'MAT';
       const selected = Array.from(document.querySelectorAll('.auto-cls-cb:checked')).map(cb => cb.value);
       const timeSlots = [['14:30', '16:00'], ['16:00', '17:30'], ['17:30', '19:00']];
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getTodayWIB();
 
       const draft = [];
       const failed = [];
 
       selected.forEach(cls => {
-        const muridCls = (STATE.data.Murid || []).filter(m => m.Status === 'Aktif' && m.Kelas_Kelompok === cls);
+        const muridCls = (STATE.data.Murid || []).filter(m => isActiveMurid(m) && m.Kelas_Kelompok === cls);
         const sample = muridCls[0] || {};
         const isOnline = sample.Program === 'Kelas Online';
         let placed = false;
@@ -1608,13 +1524,15 @@
           for (const [jm, js] of timeSlots) {
             if (!matchesSlotString(sample.Preferensi_Waktu, hari, jm, js)) continue;
             for (const pgj of (STATE.data.Pengajar || [])) {
+              if (pgj.Status && pgj.Status !== 'Aktif') continue;
               if (!matchesSlotString(pgj.Slot_Tersedia, hari, jm, js)) continue;
               const pgjBusy = draft.some(d => d.Hari === hari && d.ID_Pengajar === pgj.ID_Pengajar && isOverlap(jm, js, d.Jam_Mulai, d.Jam_Selesai));
               if (pgjBusy) continue;
 
               const rng = (STATE.data.Ruangan || []).find(r =>
+                (!r.Status || r.Status === 'Aktif') &&
                 (isOnline ? r.Tipe === 'Online' : r.Tipe === 'Offline') &&
-                Number(r.Kapasitas) >= muridCls.length &&
+                toNum(r.Kapasitas) >= muridCls.length &&
                 !draft.some(d => d.Hari === hari && d.ID_Ruangan === r.ID_Ruangan && isOverlap(jm, js, d.Jam_Mulai, d.Jam_Selesai))
               );
               if (!rng) continue;
@@ -1651,12 +1569,14 @@
     async function applyAutoDraft() {
       const { targetWeek, draft } = window.__autoDraft || {};
       if (!draft || draft.length === 0) return;
-      await apiPost('saveJadwalBatch', { rows: draft, replaceWeek: targetWeek, actor: STATE.user.Nama_Tampil });
-      STATE.filters.week = targetWeek;
-      await refreshData();
-      closeModal();
-      renderCurrentTab();
-      showToast('Jadwal otomatis berhasil diterapkan!');
+      try {
+        await apiPost('saveJadwalBatch', { rows: draft, replaceWeek: targetWeek, actor: STATE.user.Nama_Tampil });
+        STATE.filters.week = targetWeek;
+        await refreshData(false);
+        closeModal();
+        renderCurrentTab();
+        showToast('Jadwal otomatis berhasil diterapkan!');
+      } catch (err) { showToast(err.message, 'error'); }
     }
 
     async function exportSchedulePNG() {
@@ -1664,7 +1584,10 @@
       if (!el) return;
       showLoading(true, 'Membuat gambar PNG HD...');
       try {
-        const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
+        if (!window.html2canvas) {
+          await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+        }
+        const canvas = await window.html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
         const link = document.createElement('a');
         link.download = `Jadwal_${STATE.filters.week.replace(/\s+/g, '_')}.png`;
         link.href = canvas.toDataURL('image/png');
@@ -1679,7 +1602,13 @@
       if (!el) return;
       showLoading(true, 'Membuat file PDF...');
       try {
-        const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
+        if (!window.html2canvas) {
+          await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+        }
+        if (!window.jspdf) {
+          await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+        }
+        const canvas = await window.html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
         const imgData = canvas.toDataURL('image/png');
         const { jsPDF } = window.jspdf;
         const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -1735,7 +1664,7 @@
       const rngMap = {}; (STATE.data.Ruangan || []).forEach(r => rngMap[r.ID_Ruangan] = r.Nama_Ruang);
 
       return `
-        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex flex-wrap gap-3 items-center justify-between">
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-wrap gap-3 items-center justify-between">
           <div class="flex flex-wrap gap-2">
             <select onchange="STATE.filters.absenWeek=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm">
               <option value="">Semua Minggu</option>
@@ -1756,17 +1685,17 @@
               const pgj = pgjMap[s.ID_Pengajar];
               const absCount = (STATE.data.Absensi || []).filter(a => a.ID_Sesi === s.ID_Sesi).length;
               return `
-                <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex flex-col justify-between gap-3">
+                <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col justify-between gap-3">
                   <div>
                     <div class="flex items-center justify-between gap-2 mb-2">
-                      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold" style="background:${pgj?.Warna_Hex || '#e2e8f0'}; color:${getContrastColor(pgj?.Warna_Hex)}">${esc(pgj?.Nama || '-')}</span>
+                      <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold" style="background:${esc(pgj?.Warna_Hex || '#e2e8f0')}; color:${esc(getContrastColor(pgj?.Warna_Hex))}">${esc(pgj?.Nama || '-')}</span>
                       <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${s.Status_Sesi === 'Selesai' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">${esc(s.Status_Sesi)}</span>
                     </div>
                     <h4 class="font-bold text-slate-900">${esc(s.Kelas_Kelompok)} — ${esc(s.Mapel)}</h4>
                     <p class="text-xs text-slate-500 mt-1">${esc(s.Hari)}, ${esc(s.Tanggal)} • ${esc(s.Jam_Mulai)}–${esc(s.Jam_Selesai)}</p>
                     <p class="text-xs text-slate-500">Ruang: ${esc(rngMap[s.ID_Ruangan] || '-')} • Tercatat: ${absCount} murid</p>
                   </div>
-                  <button onclick="openAbsensiModal('${s.ID_Sesi}')" class="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">
+                  <button onclick="openAbsensiModal('${esc(s.ID_Sesi)}')" class="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">
                     ${s.Status_Sesi === 'Selesai' ? 'Edit Absensi & Jurnal' : 'Isi Absensi'}
                   </button>
                 </div>
@@ -1781,16 +1710,17 @@
       if (!sesi) return;
 
       const existingAbs = (STATE.data.Absensi || []).filter(a => a.ID_Sesi === idSesi);
-      const classMurid = (STATE.data.Murid || []).filter(m => m.Status === 'Aktif' && m.Kelas_Kelompok === sesi.Kelas_Kelompok);
+      const classMurid = (STATE.data.Murid || []).filter(m => isActiveMurid(m) && m.Kelas_Kelompok === sesi.Kelas_Kelompok);
 
-      // Gabungkan murid kelas + murid yang sudah tercatat di absensi sesi ini
       const rowsMap = new Map();
       classMurid.forEach(m => rowsMap.set(m.ID_Murid, { ID_Murid: m.ID_Murid, Nama: m.Nama, Status_Absen: 'Hadir', Tipe_Peserta: 'Tetap' }));
       existingAbs.forEach(a => {
         const m = (STATE.data.Murid || []).find(x => x.ID_Murid === a.ID_Murid);
         rowsMap.set(a.ID_Murid, {
-          ID_Murid: a.ID_Murid, Nama: m ? m.Nama : a.ID_Murid,
-          Status_Absen: a.Status_Absen, Tipe_Peserta: a.Tipe_Peserta || 'Tetap'
+          ID_Murid: a.ID_Murid,
+          Nama: m ? m.Nama : a.ID_Murid,
+          Status_Absen: a.Status_Absen,
+          Tipe_Peserta: a.Tipe_Peserta || 'Tetap'
         });
       });
 
@@ -1804,7 +1734,7 @@
 
     function renderAbsensiModalContent() {
       const { sesi, items, jurnal } = window.__absensiState;
-      const otherMurid = (STATE.data.Murid || []).filter(m => m.Status === 'Aktif' && !items.some(i => i.ID_Murid === m.ID_Murid));
+      const otherMurid = (STATE.data.Murid || []).filter(m => isActiveMurid(m) && !items.some(i => i.ID_Murid === m.ID_Murid));
 
       openModal(`
         <div class="p-6 max-h-[88vh] overflow-y-auto space-y-4">
@@ -1820,14 +1750,17 @@
             ${items.length === 0 ? `<p class="text-xs text-slate-500 italic p-3 bg-slate-50 rounded-xl">Belum ada murid di kelas ini. Gunakan tombol tambah murid di bawah.</p>` :
               items.map((it, idx) => `
                 <div class="p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="text-sm font-semibold text-slate-800">${esc(it.Nama)}</span>
-                    ${it.Tipe_Peserta !== 'Tetap' ? `<span class="ml-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">${esc(it.Tipe_Peserta)}</span>` : ''}
+                    ${it.Tipe_Peserta !== 'Tetap' ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">${esc(it.Tipe_Peserta)}</span>` : ''}
                   </div>
-                  <select onchange="window.__absensiState.items[${idx}].Status_Absen=this.value" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold">
-                    ${ABSEN_OPTIONS.map(opt => `<option value="${opt}" ${it.Status_Absen === opt ? 'selected' : ''}>${opt}</option>`).join('')}
-                    ${it.Status_Absen === 'Off / Berhenti' ? `<option value="Off / Berhenti" selected>Off / Berhenti</option>` : ''}
-                  </select>
+                  <div class="flex items-center gap-1.5">
+                    <select onchange="window.__absensiState.items[${idx}].Status_Absen=this.value" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold">
+                      ${ABSEN_OPTIONS.map(opt => `<option value="${opt}" ${it.Status_Absen === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+                      ${it.Status_Absen === 'Off / Berhenti' ? `<option value="Off / Berhenti" selected>Off / Berhenti</option>` : ''}
+                    </select>
+                    ${it.Tipe_Peserta === 'Gabung/Titip' ? `<button type="button" onclick="removeAbsensiItem(${idx})" class="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50" title="Hapus dari daftar sesi"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>` : ''}
+                  </div>
                 </div>
               `).join('')}
           </div>
@@ -1870,6 +1803,11 @@
       `);
     }
 
+    function removeAbsensiItem(idx) {
+      window.__absensiState.items.splice(idx, 1);
+      renderAbsensiModalContent();
+    }
+
     function addGabungMurid() {
       const id = document.getElementById('abs-gabung-select').value;
       if (!id) return;
@@ -1884,24 +1822,29 @@
       const jenjang = document.getElementById('abs-quick-jenjang').value.trim() || '-';
       if (!nama) return showToast('Masukkan nama murid baru.', 'warning');
       const { sesi } = window.__absensiState;
-      const newM = await apiPost('quickAddMurid', {
-        Nama: nama, Jenjang: jenjang, Kelas_Kelompok: sesi.Kelas_Kelompok, Program: sesi.Kategori, actor: STATE.user.Nama_Tampil
-      });
-      STATE.data.Murid.push(newM);
-      window.__absensiState.items.push({ ID_Murid: newM.ID_Murid, Nama: newM.Nama, Status_Absen: 'Hadir', Tipe_Peserta: 'Baru/Trial' });
-      renderAbsensiModalContent();
-      showToast('Murid baru ditambahkan! Admin akan diingatkan untuk melengkapi tarifnya.', 'info');
+      try {
+        const newM = await apiPost('quickAddMurid', {
+          Nama: nama, Jenjang: jenjang, Kelas_Kelompok: sesi.Kelas_Kelompok, Program: sesi.Kategori, actor: STATE.user.Nama_Tampil
+        });
+        STATE.data.Murid.push(newM);
+        window.__absensiState.items.push({ ID_Murid: newM.ID_Murid, Nama: newM.Nama, Status_Absen: 'Hadir', Tipe_Peserta: 'Baru/Trial' });
+        renderAbsensiModalContent();
+        showToast('Murid baru ditambahkan! Admin akan diingatkan untuk melengkapi tarifnya.', 'info');
+      } catch (err) { showToast(err.message, 'error'); }
     }
 
     async function saveAbsensiNow() {
       const { sesi, items, jurnal } = window.__absensiState;
-      await apiPost('saveAbsensiBatch', {
-        idSesi: sesi.ID_Sesi, tanggal: sesi.Tanggal, items, jurnal, actor: STATE.user.Nama_Tampil
-      });
-      await refreshData();
-      closeModal();
-      renderCurrentTab();
-      showToast('Absensi berhasil disimpan!');
+      if (items.length === 0) return showToast('Tambahkan minimal 1 murid sebelum menyimpan absensi.', 'warning');
+      try {
+        await apiPost('saveAbsensiBatch', {
+          idSesi: sesi.ID_Sesi, tanggal: sesi.Tanggal, items, jurnal, actor: STATE.user.Nama_Tampil
+        });
+        await refreshData(false);
+        closeModal();
+        renderCurrentTab();
+        showToast('Absensi berhasil disimpan!');
+      } catch (err) { showToast(err.message, 'error'); }
     }
 
     /**
@@ -1909,17 +1852,55 @@
      * 6. MANAJEMEN MURID (STATUS MUNDUR, PINDAH KELAS, KENAIKAN KELAS MASSAL)
      * =========================================================================
      */
-    function renderMuridHTML() {
-      const list = (STATE.data.Murid || []).filter(m =>
-        (!STATE.filters.muridSearch || m.Nama.toLowerCase().includes(STATE.filters.muridSearch.toLowerCase()) || m.Kelas_Kelompok.toLowerCase().includes(STATE.filters.muridSearch.toLowerCase())) &&
+    function getFilteredMuridList() {
+      const q = (STATE.filters.muridSearch || '').toLowerCase();
+      return (STATE.data.Murid || []).filter(m =>
+        (!q || String(m.Nama || '').toLowerCase().includes(q) || String(m.Kelas_Kelompok || '').toLowerCase().includes(q)) &&
         (!STATE.filters.muridStatus || m.Status === STATE.filters.muridStatus) &&
         (!STATE.filters.muridProgram || m.Program === STATE.filters.muridProgram)
       );
+    }
+
+    function buildMuridRowsHTML(list) {
+      if (list.length === 0) {
+        return `<tr><td colspan="5" class="px-4 py-8 text-center text-slate-400">Tidak ada data murid yang sesuai filter.</td></tr>`;
+      }
+      return list.map(m => `
+        <tr class="hover:bg-slate-50">
+          <td class="px-4 py-3">
+            <p class="font-semibold text-slate-900">${esc(m.Nama)}</p>
+            <p class="text-xs text-slate-500">WA: ${esc(m.No_WA_Ortu || '-')}</p>
+          </td>
+          <td class="px-4 py-3">
+            <p class="font-medium">${esc(m.Kelas_Kelompok)} <span class="text-xs text-slate-400">(Kls ${esc(m.Jenjang)})</span></p>
+            <p class="text-xs text-slate-500">${esc(m.Program)}</p>
+          </td>
+          <td class="px-4 py-3 font-semibold ${toNum(m.Tarif_Default) === 0 ? 'text-rose-600' : 'text-slate-800'}">${formatRp(m.Tarif_Default)}</td>
+          <td class="px-4 py-3">
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${m.Status === 'Aktif' ? 'bg-emerald-100 text-emerald-700' : m.Status === 'Cuti' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'}">${esc(m.Status)}</span>
+          </td>
+          <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+            <button onclick="openMuridModal('${esc(m.ID_Murid)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold">Edit</button>
+            <button onclick="openPindahKelasModal('${esc(m.ID_Murid)}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold">Pindah</button>
+            <button onclick="openStatusMuridModal('${esc(m.ID_Murid)}')" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold">Status</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function updateMuridSearch(val) {
+      STATE.filters.muridSearch = val;
+      const tbody = document.getElementById('murid-tbody');
+      if (tbody) tbody.innerHTML = buildMuridRowsHTML(getFilteredMuridList());
+    }
+
+    function renderMuridHTML() {
+      const list = getFilteredMuridList();
 
       return `
-        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex flex-wrap gap-3 items-center justify-between">
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-wrap gap-3 items-center justify-between">
           <div class="flex flex-wrap gap-2">
-            <input value="${esc(STATE.filters.muridSearch)}" oninput="STATE.filters.muridSearch=this.value; renderCurrentTab()" placeholder="Cari nama / kelas..." class="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm w-44" />
+            <input value="${esc(STATE.filters.muridSearch)}" oninput="updateMuridSearch(this.value)" placeholder="Cari nama / kelas..." class="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm w-44" />
             <select onchange="STATE.filters.muridStatus=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm">
               <option value="">Semua Status</option>
               ${['Aktif', 'Cuti', 'Berhenti', 'Alumni'].map(s => `<option value="${s}" ${STATE.filters.muridStatus === s ? 'selected' : ''}>${s}</option>`).join('')}
@@ -1939,7 +1920,7 @@
           </div>
         </div>
 
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
           <table class="w-full text-left text-xs sm:text-sm">
             <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
@@ -1950,28 +1931,8 @@
                 <th class="px-4 py-3 font-semibold text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-slate-100">
-              ${list.map(m => `
-                <tr class="hover:bg-slate-50">
-                  <td class="px-4 py-3">
-                    <p class="font-semibold text-slate-900">${esc(m.Nama)}</p>
-                    <p class="text-xs text-slate-500">WA: ${esc(m.No_WA_Ortu || '-')}</p>
-                  </td>
-                  <td class="px-4 py-3">
-                    <p class="font-medium">${esc(m.Kelas_Kelompok)} <span class="text-xs text-slate-400">(Kls ${esc(m.Jenjang)})</span></p>
-                    <p class="text-xs text-slate-500">${esc(m.Program)}</p>
-                  </td>
-                  <td class="px-4 py-3 font-semibold ${Number(m.Tarif_Default) === 0 ? 'text-rose-600' : 'text-slate-800'}">${formatRp(m.Tarif_Default)}</td>
-                  <td class="px-4 py-3">
-                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold ${m.Status === 'Aktif' ? 'bg-emerald-100 text-emerald-700' : m.Status === 'Cuti' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-700'}">${esc(m.Status)}</span>
-                  </td>
-                  <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
-                    <button onclick="openMuridModal('${m.ID_Murid}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold">Edit</button>
-                    <button onclick="openPindahKelasModal('${m.ID_Murid}')" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold">Pindah</button>
-                    <button onclick="openStatusMuridModal('${m.ID_Murid}')" class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold">Status</button>
-                  </td>
-                </tr>
-              `).join('')}
+            <tbody id="murid-tbody" class="divide-y divide-slate-100">
+              ${buildMuridRowsHTML(list)}
             </tbody>
           </table>
         </div>
@@ -1983,7 +1944,7 @@
         ID_Murid: '', Nama: '', Jenjang: '6', Kelas_Kelompok: '', Program: 'Reguler SD',
         No_WA_Ortu: '', Tarif_Default: 35000, Status: 'Aktif', Tgl_Efektif_Nonaktif: '', Preferensi_Waktu: ''
       };
-      const wasZero = Boolean(id && Number(m.Tarif_Default || 0) === 0);
+      const wasZero = Boolean(id && toNum(m.Tarif_Default) === 0);
 
       openModal(`
         <div class="p-6">
@@ -1997,7 +1958,7 @@
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Kelas / Kelompok</label><input name="Kelas_Kelompok" value="${esc(m.Kelas_Kelompok)}" required placeholder="6A / Privat Amelia" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Program</label><select name="Program" class="w-full px-3 py-2 rounded-xl border border-slate-300">${PROGRAM_LIST.map(p => `<option value="${p}" ${m.Program === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">No WA Orang Tua</label><input name="No_WA_Ortu" value="${esc(m.No_WA_Ortu)}" placeholder="0812..." class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tarif Default / Sesi (Rp)</label><input type="number" name="Tarif_Default" value="${esc(m.Tarif_Default)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tarif Default / Sesi (Rp)</label><input type="number" name="Tarif_Default" value="${esc(toNum(m.Tarif_Default))}" required class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <div class="sm:col-span-2"><label class="block text-xs font-semibold text-slate-600 mb-1">Preferensi Hari & Jam</label><input name="Preferensi_Waktu" value="${esc(m.Preferensi_Waktu)}" placeholder="Senin,Rabu: 14:30-16:00" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             ${wasZero ? `<label class="sm:col-span-2 flex items-center gap-2 text-xs text-indigo-800 bg-indigo-50 p-2.5 rounded-xl font-medium"><input type="checkbox" id="cb-sync-tarif" checked /> Sinkronkan tarif ini ke absensi Rp0 yang sudah tercatat</label>` : ''}
             <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
@@ -2011,13 +1972,15 @@
       document.getElementById('form-murid').onsubmit = async (e) => {
         e.preventDefault();
         const fd = Object.fromEntries(new FormData(e.target).entries());
-        fd.Tarif_Default = Number(fd.Tarif_Default || 0);
+        fd.Tarif_Default = toNum(fd.Tarif_Default);
         const applyTarifToZero = document.getElementById('cb-sync-tarif')?.checked || false;
-        await apiPost('upsertRow', { sheet: 'Murid', data: fd, applyTarifToZero, actor: STATE.user.Nama_Tampil });
-        await refreshData();
-        closeModal();
-        renderCurrentTab();
-        showToast('Data murid disimpan!');
+        try {
+          await apiPost('upsertRow', { sheet: 'Murid', data: fd, applyTarifToZero, actor: STATE.user.Nama_Tampil });
+          await refreshData(false);
+          closeModal();
+          renderCurrentTab();
+          showToast('Data murid disimpan!');
+        } catch (err) { showToast(err.message, 'error'); }
       };
     }
 
@@ -2037,7 +2000,7 @@
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal Efektif</label>
-              <input type="date" name="Tgl_Efektif_Nonaktif" value="${esc(m.Tgl_Efektif_Nonaktif || new Date().toISOString().slice(0, 10))}" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
+              <input type="date" name="Tgl_Efektif_Nonaktif" value="${esc(m.Tgl_Efektif_Nonaktif || getTodayWIB())}" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
             </div>
             <label class="flex items-start gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
               <input type="checkbox" name="applyRetroactive" class="mt-0.5" checked />
@@ -2054,14 +2017,16 @@
       document.getElementById('form-status-murid').onsubmit = async (e) => {
         e.preventDefault();
         const f = e.target;
-        const res = await apiPost('updateStatusMurid', {
-          ID_Murid: id, Status: f.Status.value, Tgl_Efektif_Nonaktif: f.Tgl_Efektif_Nonaktif.value,
-          applyRetroactive: f.applyRetroactive.checked, actor: STATE.user.Nama_Tampil
-        });
-        await refreshData();
-        closeModal();
-        renderCurrentTab();
-        showToast(`Status diperbarui! (${res.correctedCount || 0} absensi dikoreksi otomatis)`);
+        try {
+          const res = await apiPost('updateStatusMurid', {
+            ID_Murid: id, Status: f.Status.value, Tgl_Efektif_Nonaktif: f.Tgl_Efektif_Nonaktif.value,
+            applyRetroactive: f.applyRetroactive.checked, actor: STATE.user.Nama_Tampil
+          });
+          await refreshData(false);
+          closeModal();
+          renderCurrentTab();
+          showToast(`Status diperbarui! (${res.correctedCount || 0} absensi dikoreksi otomatis)`);
+        } catch (err) { showToast(err.message, 'error'); }
       };
     }
 
@@ -2075,8 +2040,8 @@
           <form id="form-pindah" class="space-y-3 text-sm">
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Kelas / Kelompok Baru</label><input name="Kelas_Baru" required placeholder="Contoh: 6B atau Privat" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Program Baru</label><select name="Program_Baru" class="w-full px-3 py-2 rounded-xl border border-slate-300">${PROGRAM_LIST.map(p => `<option value="${p}" ${m.Program === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
-            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tarif Baru (Rp)</label><input type="number" name="Tarif_Baru" value="${esc(m.Tarif_Default)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal Efektif</label><input type="date" name="Tgl_Efektif" value="${new Date().toISOString().slice(0, 10)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tarif Baru (Rp)</label><input type="number" name="Tarif_Baru" value="${esc(toNum(m.Tarif_Default))}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal Efektif</label><input type="date" name="Tgl_Efektif" value="${getTodayWIB()}" required class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <div class="flex justify-end gap-2 pt-2">
               <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
               <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Pindahkan</button>
@@ -2088,11 +2053,13 @@
       document.getElementById('form-pindah').onsubmit = async (e) => {
         e.preventDefault();
         const fd = Object.fromEntries(new FormData(e.target).entries());
-        await apiPost('pindahKelas', { ...fd, ID_Murid: id, Tahun_Ajaran: STATE.data.Setting?.Tahun_Ajaran || '', actor: STATE.user.Nama_Tampil });
-        await refreshData();
-        closeModal();
-        renderCurrentTab();
-        showToast('Murid berhasil dipindahkan!');
+        try {
+          await apiPost('pindahKelas', { ...fd, ID_Murid: id, Tahun_Ajaran: STATE.data.Setting?.Tahun_Ajaran || '', actor: STATE.user.Nama_Tampil });
+          await refreshData(false);
+          closeModal();
+          renderCurrentTab();
+          showToast('Murid berhasil dipindahkan!');
+        } catch (err) { showToast(err.message, 'error'); }
       };
     }
 
@@ -2100,10 +2067,9 @@
       const aktif = (STATE.data.Murid || []).filter(m => m.Status === 'Aktif');
       window.__kenaikanList = aktif.map(m => {
         const j = parseInt(m.Jenjang, 10);
-        const isGrad = [6, 9, 12].includes(j);
         const nextJ = isNaN(j) ? m.Jenjang : (j >= 12 ? '12' : String(j + 1));
-        const nextKls = (!isNaN(j) && j < 12) ? m.Kelas_Kelompok.replace(String(j), String(j + 1)) : m.Kelas_Kelompok;
-        return { ID_Murid: m.ID_Murid, Nama: m.Nama, Jenjang_Lama: m.Jenjang, Kelas_Lama: m.Kelas_Kelompok, Jenjang_Baru: nextJ, Kelas_Baru: nextKls, Status_Baru: j >= 12 ? 'Alumni' : 'Aktif', isGrad };
+        const nextKls = (!isNaN(j) && j < 12) ? String(m.Kelas_Kelompok || '').replace(String(j), String(j + 1)) : m.Kelas_Kelompok;
+        return { ID_Murid: m.ID_Murid, Nama: m.Nama, Jenjang_Lama: m.Jenjang, Kelas_Lama: m.Kelas_Kelompok, Jenjang_Baru: nextJ, Kelas_Baru: nextKls, Status_Baru: j >= 12 ? 'Alumni' : 'Aktif' };
       });
 
       openModal(`
@@ -2114,7 +2080,7 @@
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tahun Ajaran Baru</label><input id="naik-ta" value="2027/2028 - Semester 1" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal Efektif</label><input type="date" id="naik-tgl" value="${new Date().toISOString().slice(0, 10)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal Efektif</label><input type="date" id="naik-tgl" value="${getTodayWIB()}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
           </div>
           <div class="overflow-x-auto border border-slate-200 rounded-xl">
             <table class="w-full text-xs text-left">
@@ -2148,16 +2114,18 @@
     }
 
     async function submitKenaikanMassal() {
-      await apiPost('kenaikanKelasMassal', {
-        updates: window.__kenaikanList,
-        tahunAjaranBaru: document.getElementById('naik-ta').value.trim(),
-        tglEfektif: document.getElementById('naik-tgl').value,
-        actor: STATE.user.Nama_Tampil
-      });
-      await refreshData();
-      closeModal();
-      renderCurrentTab();
-      showToast('Kenaikan kelas massal berhasil diproses!');
+      try {
+        await apiPost('kenaikanKelasMassal', {
+          updates: window.__kenaikanList,
+          tahunAjaranBaru: document.getElementById('naik-ta').value.trim(),
+          tglEfektif: document.getElementById('naik-tgl').value,
+          actor: STATE.user.Nama_Tampil
+        });
+        await refreshData(false);
+        closeModal();
+        renderCurrentTab();
+        showToast('Kenaikan kelas massal berhasil diproses!');
+      } catch (err) { showToast(err.message, 'error'); }
     }
 
     /**
@@ -2173,42 +2141,44 @@
             <button onclick="STATE.filters.masterTab='pengajar'; renderCurrentTab()" class="px-4 py-1.5 rounded-lg text-xs font-semibold ${tab === 'pengajar' ? 'bg-indigo-700 text-white' : 'text-slate-600'}">Data Pengajar</button>
             <button onclick="STATE.filters.masterTab='ruangan'; renderCurrentTab()" class="px-4 py-1.5 rounded-lg text-xs font-semibold ${tab === 'ruangan' ? 'bg-indigo-700 text-white' : 'text-slate-600'}">Data Ruangan & Online</button>
           </div>
-          <button onclick="${tab === 'pengajar' ? 'openPengajarModal()' : 'openRuanganModal()'}" class="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">+ Tambah ${tab === 'pengajar' ? 'Pengajar' : 'Ruangan'}</button>
+          <button onclick="${tab === 'pengajar' ? 'openPengajarModal()' : 'openRuanganModal()'}" class="px-4 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold">+ Tambah ${tab === 'pengajar' ? 'Pengajar' : 'Ruangan'}</button>
         </div>
 
         ${tab === 'pengajar' ? `
           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            ${(STATE.data.Pengajar || []).map(p => `
-              <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-2.5">
-                <div class="flex items-center justify-between">
-                  <span class="px-3 py-1 rounded-lg text-xs font-bold border border-black/10" style="background:${esc(p.Warna_Hex)}; color:${getContrastColor(p.Warna_Hex)}">${esc(p.Nama)}</span>
-                  <button onclick="openPengajarModal('${p.ID_Pengajar}')" class="text-xs font-semibold text-indigo-600 hover:underline">Edit</button>
+            ${(STATE.data.Pengajar || []).length === 0 ? `<div class="col-span-full bg-white rounded-2xl p-8 text-center text-sm text-slate-400 border border-slate-200">Belum ada data pengajar.</div>` :
+              (STATE.data.Pengajar || []).map(p => `
+                <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <span class="px-3 py-1 rounded-lg text-xs font-bold border border-black/10" style="background:${esc(p.Warna_Hex)}; color:${esc(getContrastColor(p.Warna_Hex))}">${esc(p.Nama)}</span>
+                    <button onclick="openPengajarModal('${esc(p.ID_Pengajar)}')" class="text-xs font-semibold text-indigo-600 hover:underline">Edit</button>
+                  </div>
+                  <p class="text-xs text-slate-600"><strong>Mapel:</strong> ${esc(p.Mapel || '-')}</p>
+                  <p class="text-xs text-slate-600"><strong>Slot:</strong> ${esc(p.Slot_Tersedia || '-')}</p>
+                  <div class="pt-2 border-t border-slate-100 grid grid-cols-3 gap-1 text-[11px] text-center">
+                    <div class="bg-slate-50 rounded-lg p-1.5"><span class="text-slate-400 block">Reguler</span><strong>${formatRp(p.Tarif_Reguler)}</strong></div>
+                    <div class="bg-slate-50 rounded-lg p-1.5"><span class="text-slate-400 block">Privat</span><strong>${formatRp(p.Tarif_Privat)}</strong></div>
+                    <div class="bg-slate-50 rounded-lg p-1.5"><span class="text-slate-400 block">Online</span><strong>${formatRp(p.Tarif_Online)}</strong></div>
+                  </div>
                 </div>
-                <p class="text-xs text-slate-600"><strong>Mapel:</strong> ${esc(p.Mapel)}</p>
-                <p class="text-xs text-slate-600"><strong>Slot:</strong> ${esc(p.Slot_Tersedia || '-')}</p>
-                <div class="pt-2 border-t border-slate-100 grid grid-cols-3 gap-1 text-[11px] text-center">
-                  <div class="bg-slate-50 rounded-lg p-1.5"><span class="text-slate-400 block">Reguler</span><strong>${formatRp(p.Tarif_Reguler)}</strong></div>
-                  <div class="bg-slate-50 rounded-lg p-1.5"><span class="text-slate-400 block">Privat</span><strong>${formatRp(p.Tarif_Privat)}</strong></div>
-                  <div class="bg-slate-50 rounded-lg p-1.5"><span class="text-slate-400 block">Online</span><strong>${formatRp(p.Tarif_Online)}</strong></div>
-                </div>
-              </div>
-            `).join('')}
+              `).join('')}
           </div>
         ` : `
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
             <table class="w-full text-left text-sm">
               <thead class="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
                 <tr><th class="px-4 py-3">Nama Ruang</th><th class="px-4 py-3">Tipe</th><th class="px-4 py-3">Kapasitas</th><th class="px-4 py-3 text-right">Aksi</th></tr>
               </thead>
               <tbody class="divide-y divide-slate-100 text-xs sm:text-sm">
-                ${(STATE.data.Ruangan || []).map(r => `
-                  <tr>
-                    <td class="px-4 py-3 font-semibold">${esc(r.Nama_Ruang)}</td>
-                    <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${r.Tipe === 'Online' ? 'bg-purple-100 text-purple-700' : 'bg-sky-100 text-sky-700'}">${esc(r.Tipe)}</span></td>
-                    <td class="px-4 py-3">${esc(r.Kapasitas)} anak</td>
-                    <td class="px-4 py-3 text-right"><button onclick="openRuanganModal('${r.ID_Ruangan}')" class="text-indigo-600 font-semibold text-xs hover:underline">Edit</button></td>
-                  </tr>
-                `).join('')}
+                ${(STATE.data.Ruangan || []).length === 0 ? `<tr><td colspan="4" class="p-8 text-center text-slate-400">Belum ada data ruangan.</td></tr>` :
+                  (STATE.data.Ruangan || []).map(r => `
+                    <tr>
+                      <td class="px-4 py-3 font-semibold">${esc(r.Nama_Ruang)}</td>
+                      <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${r.Tipe === 'Online' ? 'bg-purple-100 text-purple-700' : 'bg-sky-100 text-sky-700'}">${esc(r.Tipe)}</span></td>
+                      <td class="px-4 py-3">${esc(r.Kapasitas)} anak</td>
+                      <td class="px-4 py-3 text-right"><button onclick="openRuanganModal('${esc(r.ID_Ruangan)}')" class="text-indigo-600 font-semibold text-xs hover:underline">Edit</button></td>
+                    </tr>
+                  `).join('')}
               </tbody>
             </table>
           </div>
@@ -2225,20 +2195,23 @@
           <h3 class="text-lg font-bold text-slate-900 mb-4">${id ? 'Edit Pengajar' : 'Tambah Pengajar'}</h3>
           <form id="form-pgj" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
             <input type="hidden" name="ID_Pengajar" value="${esc(p.ID_Pengajar)}" />
-            <input type="hidden" name="Status" value="${esc(p.Status)}" />
+            <input type="hidden" name="Status" value="${esc(p.Status || 'Aktif')}" />
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Nama Pengajar</label><input name="Nama" value="${esc(p.Nama)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Warna Identitas</label><div class="flex gap-2"><input type="color" name="Warna_Hex" value="${esc(p.Warna_Hex)}" class="h-10 w-16 rounded-xl border border-slate-300 cursor-pointer" /><input value="${esc(p.Warna_Hex)}" readonly class="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs" /></div></div>
+            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Warna Identitas</label><div class="flex gap-2"><input type="color" name="Warna_Hex" value="${esc(p.Warna_Hex || '#bfdbfe')}" oninput="this.nextElementSibling.value=this.value" class="h-10 w-16 rounded-xl border border-slate-300 cursor-pointer" /><input value="${esc(p.Warna_Hex || '#bfdbfe')}" readonly class="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs" /></div></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Mapel Dikuasai</label><input name="Mapel" value="${esc(p.Mapel)}" placeholder="MAT, IPA, B.ING" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">No WA</label><input name="No_WA" value="${esc(p.No_WA)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <div class="sm:col-span-2 grid grid-cols-3 gap-2">
-              <div><label class="block text-xs font-semibold text-slate-600 mb-1">Fee Reguler</label><input type="number" name="Tarif_Reguler" value="${esc(p.Tarif_Reguler)}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300" /></div>
-              <div><label class="block text-xs font-semibold text-slate-600 mb-1">Fee Privat</label><input type="number" name="Tarif_Privat" value="${esc(p.Tarif_Privat)}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300" /></div>
-              <div><label class="block text-xs font-semibold text-slate-600 mb-1">Fee Online</label><input type="number" name="Tarif_Online" value="${esc(p.Tarif_Online)}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300" /></div>
+              <div><label class="block text-xs font-semibold text-slate-600 mb-1">Fee Reguler</label><input type="number" name="Tarif_Reguler" value="${esc(toNum(p.Tarif_Reguler))}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300" /></div>
+              <div><label class="block text-xs font-semibold text-slate-600 mb-1">Fee Privat</label><input type="number" name="Tarif_Privat" value="${esc(toNum(p.Tarif_Privat))}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300" /></div>
+              <div><label class="block text-xs font-semibold text-slate-600 mb-1">Fee Online</label><input type="number" name="Tarif_Online" value="${esc(toNum(p.Tarif_Online))}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300" /></div>
             </div>
             <div class="sm:col-span-2"><label class="block text-xs font-semibold text-slate-600 mb-1">Slot Tersedia</label><input name="Slot_Tersedia" value="${esc(p.Slot_Tersedia)}" placeholder="Senin,Rabu,Jumat: 14:00-19:00" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-            <div class="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
-              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
-              <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Simpan</button>
+            <div class="sm:col-span-2 flex items-center justify-between pt-3 border-t border-slate-100">
+              ${id ? `<button type="button" onclick="deleteMasterRow('Pengajar', '${esc(p.ID_Pengajar)}', '${esc(p.Nama)}')" class="px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-semibold">Hapus</button>` : '<span></span>'}
+              <div class="flex gap-2">
+                <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
+                <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Simpan</button>
+              </div>
             </div>
           </form>
         </div>
@@ -2246,9 +2219,11 @@
       document.getElementById('form-pgj').onsubmit = async (e) => {
         e.preventDefault();
         const fd = Object.fromEntries(new FormData(e.target).entries());
-        fd.Tarif_Reguler = Number(fd.Tarif_Reguler || 0); fd.Tarif_Privat = Number(fd.Tarif_Privat || 0); fd.Tarif_Online = Number(fd.Tarif_Online || 0);
-        await apiPost('upsertRow', { sheet: 'Pengajar', data: fd, actor: STATE.user.Nama_Tampil });
-        await refreshData(); closeModal(); renderCurrentTab(); showToast('Data pengajar disimpan!');
+        fd.Tarif_Reguler = toNum(fd.Tarif_Reguler); fd.Tarif_Privat = toNum(fd.Tarif_Privat); fd.Tarif_Online = toNum(fd.Tarif_Online);
+        try {
+          await apiPost('upsertRow', { sheet: 'Pengajar', data: fd, actor: STATE.user.Nama_Tampil });
+          await refreshData(false); closeModal(); renderCurrentTab(); showToast('Data pengajar disimpan!');
+        } catch (err) { showToast(err.message, 'error'); }
       };
     }
 
@@ -2261,18 +2236,35 @@
             <input type="hidden" name="ID_Ruangan" value="${esc(r.ID_Ruangan)}" /><input type="hidden" name="Status" value="Aktif" />
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Nama Ruang / Link</label><input name="Nama_Ruang" value="${esc(r.Nama_Ruang)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tipe</label><select name="Tipe" class="w-full px-3 py-2 rounded-xl border border-slate-300"><option value="Offline" ${r.Tipe === 'Offline' ? 'selected' : ''}>Offline</option><option value="Online" ${r.Tipe === 'Online' ? 'selected' : ''}>Online</option></select></div>
-            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Kapasitas (Anak)</label><input type="number" name="Kapasitas" value="${esc(r.Kapasitas)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
-            <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button><button type="submit" class="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Simpan</button></div>
+            <div><label class="block text-xs font-semibold text-slate-600 mb-1">Kapasitas (Anak)</label><input type="number" name="Kapasitas" value="${esc(toNum(r.Kapasitas))}" required class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
+            <div class="flex items-center justify-between pt-2">
+              ${id ? `<button type="button" onclick="deleteMasterRow('Ruangan', '${esc(r.ID_Ruangan)}', '${esc(r.Nama_Ruang)}')" class="px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-semibold">Hapus</button>` : '<span></span>'}
+              <div class="flex gap-2">
+                <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Simpan</button>
+              </div>
+            </div>
           </form>
         </div>
       `, 'max-w-md');
       document.getElementById('form-rng').onsubmit = async (e) => {
         e.preventDefault();
         const fd = Object.fromEntries(new FormData(e.target).entries());
-        fd.Kapasitas = Number(fd.Kapasitas || 0);
-        await apiPost('upsertRow', { sheet: 'Ruangan', data: fd, actor: STATE.user.Nama_Tampil });
-        await refreshData(); closeModal(); renderCurrentTab(); showToast('Data ruangan disimpan!');
+        fd.Kapasitas = toNum(fd.Kapasitas);
+        try {
+          await apiPost('upsertRow', { sheet: 'Ruangan', data: fd, actor: STATE.user.Nama_Tampil });
+          await refreshData(false); closeModal(); renderCurrentTab(); showToast('Data ruangan disimpan!');
+        } catch (err) { showToast(err.message, 'error'); }
       };
+    }
+
+    function deleteMasterRow(sheet, id, label) {
+      openConfirmModal(`Hapus ${sheet}?`, `Data "${label}" akan dihapus dari Spreadsheet.`, async () => {
+        await apiPost('deleteRow', { sheet, id, actor: STATE.user.Nama_Tampil });
+        await refreshData(false);
+        renderCurrentTab();
+        showToast(`${sheet} berhasil dihapus.`);
+      });
     }
 
     /**
@@ -2288,9 +2280,9 @@
         const mAbs = absList.filter(a => a.ID_Murid === m.ID_Murid);
         const billable = mAbs.filter(a => BILLABLE_STATUSES.includes(a.Status_Absen));
         const nonBillable = mAbs.filter(a => !BILLABLE_STATUSES.includes(a.Status_Absen));
-        const total = billable.reduce((s, a) => s + Number(a.Nominal_Tagihan || 0), 0);
+        const total = billable.reduce((s, a) => s + toNum(a.Nominal_Tagihan), 0);
         const pay = bayarList.find(b => b.ID_Murid === m.ID_Murid);
-        const dibayar = Number(pay?.Sudah_Dibayar || 0);
+        const dibayar = toNum(pay?.Sudah_Dibayar);
         const sisa = Math.max(0, total - dibayar);
         const status = total === 0 ? 'Lunas' : (sisa === 0 ? 'Lunas' : (dibayar > 0 ? 'DP' : 'Belum'));
         return { murid: m, jmlTertagih: billable.length, jmlGratis: nonBillable.length, total, dibayar, sisa, status, payRecord: pay };
@@ -2307,7 +2299,7 @@
           else if (s.Kategori === 'Kelas Online') ol++;
           else reg++;
         });
-        const totalFee = (reg * Number(p.Tarif_Reguler || 0)) + (priv * Number(p.Tarif_Privat || 0)) + (ol * Number(p.Tarif_Online || 0));
+        const totalFee = (reg * toNum(p.Tarif_Reguler)) + (priv * toNum(p.Tarif_Privat)) + (ol * toNum(p.Tarif_Online));
         return { pengajar: p, reg, priv, ol, totalSesi: pSesi.length, totalFee };
       });
     }
@@ -2319,12 +2311,12 @@
       const fees = calculateTeacherFees(ym);
 
       return `
-        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2">
             <input type="month" value="${ym}" onchange="STATE.filters.bulan=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm font-semibold" />
             <div class="inline-flex bg-slate-100 p-1 rounded-xl">
-              <button onclick="STATE.filters.keuanganTab='tagihan'; renderCurrentTab()" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold ${tab === 'tagihan' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'}">Tagihan Murid</button>
-              <button onclick="STATE.filters.keuanganTab='fee'; renderCurrentTab()" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold ${tab === 'fee' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600'}">Fee Pengajar</button>
+              <button onclick="STATE.filters.keuanganTab='tagihan'; renderCurrentTab()" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold ${tab === 'tagihan' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">Tagihan Murid</button>
+              <button onclick="STATE.filters.keuanganTab='fee'; renderCurrentTab()" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold ${tab === 'fee' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">Fee Pengajar</button>
             </div>
           </div>
           <div class="flex items-center gap-2">
@@ -2340,7 +2332,7 @@
         </div>
 
         ${tab === 'tagihan' ? `
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
             <table class="w-full text-left text-xs sm:text-sm">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
@@ -2357,8 +2349,8 @@
                       <td class="px-4 py-3 text-xs">Bayar: ${formatRp(b.dibayar)}<br><strong class="text-rose-600">Sisa: ${formatRp(b.sisa)}</strong></td>
                       <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${b.status === 'Lunas' ? 'bg-emerald-100 text-emerald-700' : b.status === 'DP' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">${b.status}</span></td>
                       <td class="px-4 py-3 text-right space-x-1 whitespace-nowrap">
-                        <button onclick="openBayarModal('${b.murid.ID_Murid}')" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold">Bayar / DP</button>
-                        <button onclick="sendBillWA('${b.murid.ID_Murid}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold">WA</button>
+                        <button onclick="openBayarModal('${esc(b.murid.ID_Murid)}')" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold">Bayar / DP</button>
+                        <button onclick="sendBillWA('${esc(b.murid.ID_Murid)}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold">WA</button>
                       </td>
                     </tr>
                   `).join('')}
@@ -2366,7 +2358,7 @@
             </table>
           </div>
         ` : `
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
             <table class="w-full text-left text-xs sm:text-sm">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr><th class="px-4 py-3">Pengajar</th><th class="px-4 py-3">Reguler</th><th class="px-4 py-3">Privat</th><th class="px-4 py-3">Online</th><th class="px-4 py-3">Total Fee</th><th class="px-4 py-3 text-right">Aksi</th></tr>
@@ -2379,7 +2371,7 @@
                     <td class="px-4 py-3">${f.priv} sesi</td>
                     <td class="px-4 py-3">${f.ol} sesi</td>
                     <td class="px-4 py-3 font-bold text-indigo-700">${formatRp(f.totalFee)}</td>
-                    <td class="px-4 py-3 text-right"><button onclick="sendFeeWA('${f.pengajar.ID_Pengajar}')" class="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold">Kirim Slip WA</button></td>
+                    <td class="px-4 py-3 text-right"><button onclick="sendFeeWA('${esc(f.pengajar.ID_Pengajar)}')" class="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-semibold">Kirim Slip WA</button></td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -2407,18 +2399,20 @@
 
       document.getElementById('form-bayar').onsubmit = async (e) => {
         e.preventDefault();
-        const dibayar = Number(e.target.Sudah_Dibayar.value || 0);
+        const dibayar = toNum(e.target.Sudah_Dibayar.value);
         const status = dibayar >= b.total ? 'Lunas' : (dibayar > 0 ? 'DP' : 'Belum');
-        await apiPost('upsertRow', {
-          sheet: 'Pembayaran',
-          data: {
-            ID_Bayar: b.payRecord?.ID_Bayar || '', Bulan: ym, ID_Murid: idMurid,
-            Total_Tagihan: b.total, Sudah_Dibayar: dibayar, Status_Bayar: status,
-            Tgl_Bayar: new Date().toISOString().slice(0, 10), Catatan: e.target.Catatan.value
-          },
-          actor: STATE.user.Nama_Tampil
-        });
-        await refreshData(); closeModal(); renderCurrentTab(); showToast('Pembayaran tersimpan!');
+        try {
+          await apiPost('upsertRow', {
+            sheet: 'Pembayaran',
+            data: {
+              ID_Bayar: b.payRecord?.ID_Bayar || '', Bulan: ym, ID_Murid: idMurid,
+              Total_Tagihan: b.total, Sudah_Dibayar: dibayar, Status_Bayar: status,
+              Tgl_Bayar: getTodayWIB(), Catatan: e.target.Catatan.value
+            },
+            actor: STATE.user.Nama_Tampil
+          });
+          await refreshData(false); closeModal(); renderCurrentTab(); showToast('Pembayaran tersimpan!');
+        } catch (err) { showToast(err.message, 'error'); }
       };
     }
 
@@ -2426,14 +2420,15 @@
       const ym = STATE.filters.bulan;
       const b = calculateStudentBills(ym).find(x => x.murid.ID_Murid === idMurid);
       if (!b) return;
+      if (!b.murid.No_WA_Ortu) return showToast('Nomor WA orang tua murid belum diisi.', 'warning');
       const tpl = STATE.data.Setting?.Template_WA_Tagihan || 'Halo Ayah/Bunda {nama_murid}, total tagihan {bulan}: Rp{total}.';
       const msg = tpl
         .replace(/\{nama_murid\}/g, b.murid.Nama)
         .replace(/\{bulan\}/g, ym)
         .replace(/\{jml_sesi\}/g, b.jmlTertagih)
-        .replace(/\{total\}/g, Number(b.total).toLocaleString('id-ID'))
-        .replace(/\{dibayar\}/g, Number(b.dibayar).toLocaleString('id-ID'))
-        .replace(/\{sisa\}/g, Number(b.sisa).toLocaleString('id-ID'))
+        .replace(/\{total\}/g, toNum(b.total).toLocaleString('id-ID'))
+        .replace(/\{dibayar\}/g, toNum(b.dibayar).toLocaleString('id-ID'))
+        .replace(/\{sisa\}/g, toNum(b.sisa).toLocaleString('id-ID'))
         .replace(/\{rekening\}/g, STATE.data.Setting?.Info_Rekening || '-');
       window.open(`https://wa.me/${formatWaNumber(b.murid.No_WA_Ortu)}?text=${encodeURIComponent(msg)}`, '_blank');
     }
@@ -2442,6 +2437,7 @@
       const ym = STATE.filters.bulan;
       const f = calculateTeacherFees(ym).find(x => x.pengajar.ID_Pengajar === idPengajar);
       if (!f) return;
+      if (!f.pengajar.No_WA) return showToast('Nomor WA pengajar belum diisi.', 'warning');
       const msg = `Halo ${f.pengajar.Nama}, berikut rekap fee mengajar bulan ${ym}:\n- Reguler: ${f.reg} sesi\n- Privat: ${f.priv} sesi\n- Online: ${f.ol} sesi\nTotal Fee: ${formatRp(f.totalFee)}\n\nTerima kasih atas dedikasinya!`;
       window.open(`https://wa.me/${formatWaNumber(f.pengajar.No_WA)}?text=${encodeURIComponent(msg)}`, '_blank');
     }
@@ -2464,8 +2460,8 @@
       const ym = STATE.filters.bulan;
       const f = calculateTeacherFees(ym)[0] || { reg: 0, priv: 0, ol: 0, totalSesi: 0, totalFee: 0 };
       return `
-        <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs space-y-4">
-          <div class="flex items-center justify-between">
+        <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
+          <div class="flex items-center justify-between flex-wrap gap-2">
             <h3 class="font-bold text-slate-900">Rekap Mengajar Saya (${ym})</h3>
             <input type="month" value="${ym}" onchange="STATE.filters.bulan=this.value; renderCurrentTab()" class="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold" />
           </div>
@@ -2495,7 +2491,7 @@
         </div>
 
         ${tab === 'umum' ? `
-          <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs max-w-2xl space-y-5">
+          <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm max-w-2xl space-y-5">
             <form id="form-setting" class="space-y-3 text-sm">
               <div><label class="block text-xs font-semibold text-slate-600 mb-1">Nama Bimbel</label><input name="Nama_Bimbel" value="${esc(st.Nama_Bimbel)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2504,48 +2500,57 @@
               </div>
               <div><label class="block text-xs font-semibold text-slate-600 mb-1">Info Rekening Pembayaran</label><input name="Info_Rekening" value="${esc(st.Info_Rekening)}" class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
               <div><label class="block text-xs font-semibold text-slate-600 mb-1">Template WA Tagihan</label><textarea name="Template_WA_Tagihan" rows="3" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs">${esc(st.Template_WA_Tagihan)}</textarea></div>
-              <button type="button" onclick="saveSettingsForm()" class="px-5 py-2.5 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Simpan Pengaturan</button>
+              <button type="button" onclick="saveSettingsForm()" class="px-5 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold">Simpan Pengaturan</button>
             </form>
-            <div class="pt-4 border-t border-slate-200 flex items-center justify-between flex-wrap gap-2">
-              <div><p class="text-xs font-bold text-slate-800">Koneksi Google Apps Script (GAS)</p><p class="text-xs text-slate-500 truncate max-w-md">${STATE.gasUrl || 'Belum diatur (Mode Demo)'}</p></div>
-              <button onclick="openGasUrlModal()" class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Ubah URL GAS</button>
+            <div class="pt-4 border-t border-slate-200 flex items-center justify-between flex-wrap gap-3">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-slate-800">Pemeliharaan Database Spreadsheet</p>
+                <p class="text-xs text-slate-500">Koneksi server terkunci otomatis untuk keamanan seluruh pengguna.</p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="runSyncSchemaFromUI()" class="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold">Update Struktur Sheet</button>
+              </div>
             </div>
           </div>
         ` : tab === 'users' ? `
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="p-4 border-b border-slate-100 flex justify-between items-center">
               <h3 class="text-sm font-bold">Daftar Akun Pengguna</h3>
               <button onclick="openUserModal()" class="px-3.5 py-1.5 rounded-xl bg-indigo-700 text-white text-xs font-semibold">+ Tambah Akun</button>
             </div>
-            <table class="w-full text-left text-xs sm:text-sm">
-              <thead class="bg-slate-50 border-b border-slate-200"><tr><th class="px-4 py-3">Username</th><th class="px-4 py-3">Nama Tampil</th><th class="px-4 py-3">Role</th><th class="px-4 py-3 text-right">Aksi</th></tr></thead>
-              <tbody class="divide-y divide-slate-100">
-                ${(STATE.data.Users || []).map(u => `
-                  <tr>
-                    <td class="px-4 py-3 font-semibold">${esc(u.Username)}</td>
-                    <td class="px-4 py-3">${esc(u.Nama_Tampil)}</td>
-                    <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${u.Role === 'Admin' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-700'}">${esc(u.Role)}</span></td>
-                    <td class="px-4 py-3 text-right"><button onclick="openUserModal('${u.ID_User}')" class="text-indigo-600 font-semibold text-xs hover:underline">Edit</button></td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs sm:text-sm">
+                <thead class="bg-slate-50 border-b border-slate-200"><tr><th class="px-4 py-3">Username</th><th class="px-4 py-3">Nama Tampil</th><th class="px-4 py-3">Role</th><th class="px-4 py-3 text-right">Aksi</th></tr></thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${(STATE.data.Users || []).map(u => `
+                    <tr>
+                      <td class="px-4 py-3 font-semibold">${esc(u.Username)}</td>
+                      <td class="px-4 py-3">${esc(u.Nama_Tampil)}</td>
+                      <td class="px-4 py-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold ${u.Role === 'Admin' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-700'}">${esc(u.Role)}</span></td>
+                      <td class="px-4 py-3 text-right"><button onclick="openUserModal('${esc(u.ID_User)}')" class="text-indigo-600 font-semibold text-xs hover:underline">Edit</button></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
           </div>
         ` : tab === 'riwayat' ? `
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-50 border-b border-slate-200"><tr><th class="px-4 py-3">Tgl Efektif</th><th class="px-4 py-3">ID Murid</th><th class="px-4 py-3">Kelas Lama → Baru</th><th class="px-4 py-3">Alasan</th><th class="px-4 py-3">Tahun Ajaran</th></tr></thead>
               <tbody class="divide-y divide-slate-100">
-                ${(STATE.data.Riwayat_Kelas || []).map(r => `<tr><td class="px-4 py-2.5">${esc(r.Tgl_Efektif)}</td><td class="px-4 py-2.5 font-semibold">${esc(r.ID_Murid)}</td><td class="px-4 py-2.5">${esc(r.Kelas_Lama)} → <strong>${esc(r.Kelas_Baru)}</strong></td><td class="px-4 py-2.5">${esc(r.Alasan)}</td><td class="px-4 py-2.5">${esc(r.Tahun_Ajaran)}</td></tr>`).join('')}
+                ${(STATE.data.Riwayat_Kelas || []).length === 0 ? `<tr><td colspan="5" class="p-6 text-center text-slate-400">Belum ada riwayat perpindahan kelas.</td></tr>` :
+                  (STATE.data.Riwayat_Kelas || []).map(r => `<tr><td class="px-4 py-2.5">${esc(r.Tgl_Efektif)}</td><td class="px-4 py-2.5 font-semibold">${esc(r.ID_Murid)}</td><td class="px-4 py-2.5">${esc(r.Kelas_Lama)} → <strong>${esc(r.Kelas_Baru)}</strong></td><td class="px-4 py-2.5">${esc(r.Alasan)}</td><td class="px-4 py-2.5">${esc(r.Tahun_Ajaran)}</td></tr>`).join('')}
               </tbody>
             </table>
           </div>
         ` : `
-          <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-50 border-b border-slate-200"><tr><th class="px-4 py-3">Waktu</th><th class="px-4 py-3">User</th><th class="px-4 py-3">Aksi</th><th class="px-4 py-3">Detail</th></tr></thead>
               <tbody class="divide-y divide-slate-100">
-                ${(STATE.data.Log_Aktivitas || []).map(l => `<tr><td class="px-4 py-2.5 text-slate-500 whitespace-nowrap">${esc(l.Waktu)}</td><td class="px-4 py-2.5 font-semibold">${esc(l.User)}</td><td class="px-4 py-2.5">${esc(l.Aksi)}</td><td class="px-4 py-2.5 text-slate-600">${esc(l.Detail)}</td></tr>`).join('')}
+                ${(STATE.data.Log_Aktivitas || []).length === 0 ? `<tr><td colspan="4" class="p-6 text-center text-slate-400">Belum ada catatan aktivitas.</td></tr>` :
+                  (STATE.data.Log_Aktivitas || []).map(l => `<tr><td class="px-4 py-2.5 text-slate-500 whitespace-nowrap">${esc(l.Waktu)}</td><td class="px-4 py-2.5 font-semibold">${esc(l.User)}</td><td class="px-4 py-2.5">${esc(l.Aksi)}</td><td class="px-4 py-2.5 text-slate-600">${esc(l.Detail)}</td></tr>`).join('')}
               </tbody>
             </table>
           </div>
@@ -2556,10 +2561,27 @@
     async function saveSettingsForm() {
       const f = document.getElementById('form-setting');
       const fd = Object.fromEntries(new FormData(f).entries());
-      await apiPost('saveSettings', { settings: fd, actor: STATE.user.Nama_Tampil });
-      await refreshData();
-      renderAppShell();
-      showToast('Pengaturan berhasil disimpan!');
+      try {
+        await apiPost('saveSettings', { settings: fd, actor: STATE.user.Nama_Tampil });
+        await refreshData(false);
+        renderAppShell();
+        showToast('Pengaturan berhasil disimpan!');
+      } catch (err) { showToast(err.message, 'error'); }
+    }
+
+    function runSyncSchemaFromUI() {
+      openConfirmModal(
+        'Update Struktur Spreadsheet?',
+        'Sistem akan menyelaraskan kolom, menambah kolom baru yang kurang, dan menormalisasi format tanggal/jam tanpa menghapus data lama Anda.',
+        async () => {
+          const res = await apiPost('upgradeSpreadsheet', {}, { loadingText: 'Menyelaraskan struktur Spreadsheet...' });
+          await refreshData(false);
+          renderAppShell();
+          showToast(`Sinkronisasi selesai! (${res.totalRowsProcessed || 0} baris dinormalisasi)`, 'success');
+        },
+        'Ya, Sinkronkan',
+        'bg-emerald-600 hover:bg-emerald-700'
+      );
     }
 
     function openUserModal(id = '') {
@@ -2574,7 +2596,13 @@
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Nama Tampil</label><input name="Nama_Tampil" value="${esc(u.Nama_Tampil)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300" /></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Role</label><select name="Role" class="w-full px-3 py-2 rounded-xl border border-slate-300"><option value="Admin" ${u.Role === 'Admin' ? 'selected' : ''}>Admin</option><option value="Pengajar" ${u.Role === 'Pengajar' ? 'selected' : ''}>Pengajar</option></select></div>
             <div><label class="block text-xs font-semibold text-slate-600 mb-1">Tautkan ke Pengajar (Jika Role Pengajar)</label><select name="ID_Pengajar" class="w-full px-3 py-2 rounded-xl border border-slate-300"><option value="">-- Tidak Ada --</option>${(STATE.data.Pengajar || []).map(p => `<option value="${esc(p.ID_Pengajar)}" ${u.ID_Pengajar === p.ID_Pengajar ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}</select></div>
-            <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button><button type="submit" class="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Simpan</button></div>
+            <div class="flex items-center justify-between pt-2">
+              ${id && id !== STATE.user.ID_User ? `<button type="button" onclick="deleteMasterRow('Users', '${esc(u.ID_User)}', '${esc(u.Username)}')" class="px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-semibold">Hapus</button>` : '<span></span>'}
+              <div class="flex gap-2">
+                <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold">Simpan</button>
+              </div>
+            </div>
           </form>
         </div>
       `, 'max-w-md');
@@ -2582,8 +2610,10 @@
       document.getElementById('form-usr').onsubmit = async (e) => {
         e.preventDefault();
         const fd = Object.fromEntries(new FormData(e.target).entries());
-        await apiPost('upsertRow', { sheet: 'Users', data: fd, actor: STATE.user.Nama_Tampil });
-        await refreshData(); closeModal(); renderCurrentTab(); showToast('Akun pengguna disimpan!');
+        try {
+          await apiPost('upsertRow', { sheet: 'Users', data: fd, actor: STATE.user.Nama_Tampil });
+          await refreshData(false); closeModal(); renderCurrentTab(); showToast('Akun pengguna disimpan!');
+        } catch (err) { showToast(err.message, 'error'); }
       };
     }
 
