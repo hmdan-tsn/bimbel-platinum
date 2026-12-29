@@ -5,104 +5,83 @@
   --brand-border: #bfdbfe;
 }
 
-body {
-  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+html, body {
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
 }
 
-.bg-brand {
-  background-color: var(--brand);
-}
-.hover-brand:hover {
-  background-color: var(--brand-dark);
-}
-.text-brand {
-  color: var(--brand);
-}
-.border-brand {
-  border-color: var(--brand);
-}
-.bg-brand-soft {
-  background-color: var(--brand-soft);
-}
-.border-brand-soft {
-  border-color: var(--brand-border);
-}
+/* Utilitas Warna Tema Dinamis */
+.bg-brand { background-color: var(--brand); }
+.bg-brand-dark { background-color: var(--brand-dark); }
+.hover-brand:hover { background-color: var(--brand-dark); }
+.bg-brand-soft { background-color: var(--brand-soft); }
+.text-brand { color: var(--brand); }
+.border-brand { border-color: var(--brand); }
+.border-brand-soft { border-color: var(--brand-border); }
 .ring-brand:focus {
   outline: none;
+  box-shadow: 0 0 0 2px var(--brand-border);
   border-color: var(--brand);
-  box-shadow: 0 0 0 3px var(--brand-soft);
 }
 
-.shadow-xs {
-  box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+/* Animasi Modal */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+/* Efek Interaktif Tabel Jadwal */
 .schedule-cell {
   transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 .schedule-cell:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 10px -2px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
 }
-
 .empty-slot-btn:hover {
-  background-color: #f8fafc;
+  background-color: var(--brand-soft);
   color: var(--brand);
 }
 
-/* Tabel Fee Pengajar Gaya Platinum */
+/* Offscreen container untuk export PNG/PDF resolusi tajam & anti-gepeng */
+#export-offscreen-host {
+  position: fixed;
+  left: -99999px;
+  top: 0;
+  z-index: -1;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+/* Tabel Fee Tentor Platinum resmi (gaya Excel crisp) */
 .platinum-fee-table {
-  width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  width: 100%;
+  font-family: 'Inter', 'Plus Jakarta Sans', sans-serif;
 }
 .platinum-fee-table th,
 .platinum-fee-table td {
-  border: 1px solid #cbd5e1;
-  padding: 7px 10px;
+  border: 1.5px solid #0f172a;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #0f172a;
 }
 .platinum-fee-table thead th {
-  background-color: #0f172a;
-  color: #ffffff;
+  background-color: #d9edf7;
   font-weight: 700;
   text-align: center;
-}
-.platinum-fee-table tbody tr:nth-child(even) {
-  background-color: #f8fafc;
+  vertical-align: middle;
 }
 .platinum-fee-table tfoot td {
-  background-color: #f1f5f9;
   font-weight: 800;
-  color: #0f172a;
   border-top: 2px solid #0f172a;
+  border-bottom: 2px solid #0f172a;
+  background-color: #f8fafc;
 }
 
-@keyframes modalIn {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-.animate-modal-in {
-  animation: modalIn 0.14s ease-out;
-}
-
-/* Scrollbar halus */
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
-}
+/* Scrollbar Halus */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #f1f5f9; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
