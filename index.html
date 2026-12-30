@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bimbel Platinum — Sistem Manajemen Bimbel</title>
   <link id="app-favicon" rel="icon" type="image/png" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='800' font-size='28'%3EBP%3C/text%3E%3C/svg%3E" />
 
@@ -28,16 +28,16 @@
   <div id="app" class="min-h-screen"></div>
 
   <!-- Modal Container (Bottom Sheet di HP, Centered Modal di Desktop) -->
-  <div id="modal-root" class="fixed inset-0 z-50 hidden items-end md:items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-0 md:p-4 overflow-y-auto"></div>
+  <div id="modal-root" class="fixed inset-0 z-50 hidden items-end md:items-center justify-center bg-slate-900/50 p-0 md:p-4 overflow-y-auto"></div>
 
   <!-- Drawer Slide-Up Menu Lainnya (Khusus Admin Mobile) -->
-  <div id="mobile-drawer-root" class="fixed inset-0 z-40 hidden items-end justify-center bg-slate-900/50 backdrop-blur-[1px] md:hidden"></div>
+  <div id="mobile-drawer-root" class="fixed inset-0 z-40 hidden items-end justify-center bg-slate-900/50 md:hidden"></div>
 
   <!-- Offscreen Host untuk Export PNG/PDF Anti-Gepeng -->
   <div id="export-offscreen-host"></div>
 
   <!-- Loading Overlay -->
-  <div id="loading-overlay" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-900/40 backdrop-blur-[2px]">
+  <div id="loading-overlay" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-900/40">
     <div class="bg-white rounded-2xl shadow-xl px-6 py-5 flex items-center gap-4 border border-slate-100">
       <div class="w-7 h-7 border-4 border-t-transparent rounded-full animate-spin" style="border-color: var(--brand); border-top-color: transparent;"></div>
       <div>
@@ -60,13 +60,6 @@
   <script>
     document.getElementById('modal-root').addEventListener('click', (e) => {
       if (e.target.id === 'modal-root') closeModal();
-    });
-
-    window.addEventListener('beforeunload', (e) => {
-      if (typeof getDraftJadwalCount === 'function' && getDraftJadwalCount() > 0) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
     });
 
     initApp();
