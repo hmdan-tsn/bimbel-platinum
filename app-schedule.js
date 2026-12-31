@@ -1,7 +1,7 @@
 /**
  * =========================================================================
  * BIMBEL PLATINUM — JADWAL (OPTIMISTIC SYNC), ROSTER, EXPORT, ABSENSI & REKAP
- * Versi Revisi Tahap 4 — Selaras Code.gs V2.2, app-core.js & app-shell.js
+ * Versi Revisi Tahap 5 — Selaras Code.gs V2.3, app-core.js & app-shell.js
  * =========================================================================
  */
 
@@ -50,6 +50,11 @@ function schedIsAbsenSyncing(id) {
   return Boolean(key && _syncingAbsenIds.has(key));
 }
 
+function schedIsMuridAktif(m) {
+  if (typeof isMuridAktif === 'function') return isMuridAktif(m);
+  return !m?.Status || String(m.Status).trim() === 'Aktif';
+}
+
 function schedRefreshIcons() {
   if (window.lucide) window.lucide.createIcons();
 }
@@ -75,6 +80,9 @@ function schedDownloadDataUrl(dataUrl, filename) {
 }
 
 function schedEnqueueSync(taskFn) {
+  if (typeof enqueueBgSync === 'function') {
+    return enqueueBgSync(taskFn);
+  }
   if (typeof enqueueAdminSync === 'function') {
     return enqueueAdminSync(taskFn);
   }
@@ -98,10 +106,31 @@ function schedFormatTimeRange(start, end) {
   return `${start || ''}–${end || ''}`;
 }
 
-function schedGetStudentMapel(klp, idMurid) {
-  if (typeof getStudentMapelInKelompok === 'function') return getStudentMapelInKelompok(klp, idMurid);
-  if (typeof getStudentMapelInGroup === 'function') return getStudentMapelInGroup(klp, idMurid);
-  return '';
+function schedNormalizeHHMM(val, fallback = '14:30') {
+  if (typeof normalizeTimeHHMM === 'function') return normalizeTimeHHMM(val, fallback);
+  const s = String(val || '').trim();
+  const m = s.match(/^(\d{1,2})\s*[:.]\s*(\d{1,2})$/);
+  if (!m) return fallback;
+  const hh = String(Math.min(23, Math.max(0, parseInt(m[1], 10)))).padStart(2, '0');
+  const mm = String(Math.min(59, Math.max(0, parseInt(m[2], 10)))).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function schedGetStudentMapelInfo(klp, muridOrId) {
+  if (typeof getStudentEffectiveMapel === 'function') {
+    return getStudentEffectiveMapel(klp, muridOrId);
+  }
+  const mid = (muridOrId && typeof muridOrId === 'object') ? muridOrId.ID_Murid : muridOrId;
+  let str = '';
+  if (typeof getStudentMapelInKelompok === 'function') str = getStudentMapelInKelompok(klp, mid);
+  else if (typeof getStudentMapelInGroup === 'function') str = getStudentMapelInGroup(klp, mid);
+  if (str) return { mapelStr: str, source: 'kelompok' };
+  const defStr = (muridOrId && typeof muridOrId === 'object') ? String(muridOrId.Mapel_Diikuti || '').trim() : '';
+  return { mapelStr: defStr, source: defStr ? 'murid' : 'all' };
+}
+
+function schedGetStudentMapel(klp, muridOrId) {
+  return schedGetStudentMapelInfo(klp, muridOrId).mapelStr || '';
 }
 
 function schedStudentTakesMapel(klp, idMurid, sesiMapel) {
@@ -119,19 +148,19 @@ function schedNormalizeTipePeserta(rawTipe, isPermanent = true) {
 function splitSessionMembersByMapel(sesi, klp = null) {
   const groupObj = klp || resolveKelompok(sesi);
   const allMembers = getMembersOfKelompok(sesi, { ignoreMapelFilter: true })
-    .filter(m => !schedIsTempId(m.ID_Murid))
+    .filter(m => schedIsMuridAktif(m) && !schedIsTempId(m.ID_Murid))
     .sort((a, b) => String(a.Nama || '').localeCompare(String(b.Nama || '')));
 
   const matched = [];
   const skipped = [];
 
   allMembers.forEach(m => {
-    const mapelSpec = groupObj ? schedGetStudentMapel(groupObj, m.ID_Murid) : '';
-    const takes = groupObj ? schedStudentTakesMapel(groupObj, m.ID_Murid, sesi?.Mapel || '') : true;
+    const info = schedGetStudentMapelInfo(groupObj, m);
+    const takes = schedStudentTakesMapel(groupObj, m.ID_Murid, sesi?.Mapel || '');
     if (takes) {
-      matched.push({ murid: m, mapelSpec });
+      matched.push({ murid: m, mapelSpec: info.mapelStr, mapelSource: info.source });
     } else {
-      skipped.push({ murid: m, mapelSpec });
+      skipped.push({ murid: m, mapelSpec: info.mapelStr, mapelSource: info.source });
     }
   });
 
@@ -201,6 +230,31 @@ function syncDraftIndicators() {
       oldBadge.remove();
     }
   }
+}
+
+function buildDraftStickyBannerHTML() {
+  const isAdmin = STATE.user?.Role === 'Admin';
+  const draftCount = getDraftJadwalCount();
+  if (!isAdmin || draftCount === 0) return '';
+  const d = STATE.draftJadwal;
+  return `
+    <div class="sticky top-[61px] sm:top-[65px] z-10 bg-amber-50 border-2 border-amber-400 rounded-2xl px-4 py-3 shadow-md flex flex-wrap items-center justify-between gap-2.5">
+      <div class="text-xs sm:text-sm text-amber-950 font-semibold">
+        <strong>${draftCount} perubahan jadwal belum disimpan</strong>
+        <span class="block sm:inline sm:ml-2 text-[11px] sm:text-xs font-medium text-amber-800">
+          (+${d.createdIds.length} baru • ${d.updatedIds.length} diedit • ${d.deletedIds.length} dihapus)
+        </span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" onclick="discardJadwalDraft()" class="px-3 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-bold hover:bg-amber-100">
+          Batal Semua
+        </button>
+        <button type="button" onclick="saveAllJadwalDraft()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5">
+          <i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Semua
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 function saveSesiToDraft(fd, existing) {
@@ -415,8 +469,6 @@ function renderJadwalHTML() {
     ...(STATE.data?.Jadwal_Sesi || []).map(s => String(s.Kategori || '').trim())
   ].filter(Boolean)));
 
-  const draftCount = getDraftJadwalCount();
-  const d = STATE.draftJadwal;
   const viewMode = STATE.filters.scheduleViewMode || 'auto';
   const includeRosterInExport = STATE.filters.exportIncludeRoster !== false;
   const hideRoster = Boolean(STATE.filters.hideScheduleRoster);
@@ -544,24 +596,7 @@ function renderJadwalHTML() {
     </div>
 
     <!-- Banner Sticky Simpan Semua Draft (Khusus Admin) -->
-    ${isAdmin && draftCount > 0 ? `
-      <div class="sticky top-[61px] sm:top-[65px] z-10 bg-amber-50 border-2 border-amber-400 rounded-2xl px-4 py-3 shadow-md flex flex-wrap items-center justify-between gap-2.5">
-        <div class="text-xs sm:text-sm text-amber-950 font-semibold">
-          <strong>${draftCount} perubahan jadwal belum disimpan</strong>
-          <span class="block sm:inline sm:ml-2 text-[11px] sm:text-xs font-medium text-amber-800">
-            (+${d.createdIds.length} baru • ${d.updatedIds.length} diedit • ${d.deletedIds.length} dihapus)
-          </span>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <button type="button" onclick="discardJadwalDraft()" class="px-3 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-bold hover:bg-amber-100">
-            Batal Semua
-          </button>
-          <button type="button" onclick="saveAllJadwalDraft()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm flex items-center gap-1.5">
-            <i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Semua
-          </button>
-        </div>
-      </div>
-    ` : ''}
+    ${buildDraftStickyBannerHTML()}
 
     <!-- Tampilan Mobile Day View -->
     <div class="${mobileWrapCls}">
@@ -581,7 +616,7 @@ function renderJadwalHTML() {
             <i data-lucide="users" class="w-4 h-4 text-brand"></i>
             Daftar Siswa per Kelompok (${rosterGroups.length} kelas)
           </h3>
-          <p class="text-[11px] text-slate-500">Menampilkan seluruh anggota aktif pada kelompok di jadwal ini beserta penanda mapel khususnya.</p>
+          <p class="text-[11px] text-slate-500">Menampilkan seluruh anggota aktif pada kelompok di jadwal ini beserta penanda mapel yang diikuti.</p>
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
           ${rosterGroups.length > 0 ? `
@@ -644,6 +679,12 @@ function groupRowsByProgramSection(rows) {
   return sections;
 }
 
+function countActiveKelompokMembers(klpOrSesi) {
+  return getMembersOfKelompok(klpOrSesi, { ignoreMapelFilter: true })
+    .filter(m => schedIsMuridAktif(m) && !schedIsTempId(m.ID_Murid))
+    .length;
+}
+
 function getScheduleGroupRows(sessions, readOnly) {
   const rowMap = new Map();
 
@@ -660,9 +701,7 @@ function getScheduleGroupRows(sessions, readOnly) {
         tipe: klp?.Tipe_Kelas || '',
         defaultPengajar: klp?.Default_Pengajar || '',
         defaultRuangan: klp?.Default_Ruangan || '',
-        memberCount: klp
-          ? parseIdList(klp.Anggota_IDs).length
-          : getMembersOfKelompok(s, { ignoreMapelFilter: true }).length,
+        memberCount: countActiveKelompokMembers(klp || s),
         kelompokObj: klp || null,
         sessions: []
       });
@@ -685,7 +724,7 @@ function getScheduleGroupRows(sessions, readOnly) {
             tipe: k.Tipe_Kelas || '',
             defaultPengajar: k.Default_Pengajar || '',
             defaultRuangan: k.Default_Ruangan || '',
-            memberCount: parseIdList(k.Anggota_IDs).length,
+            memberCount: countActiveKelompokMembers(k),
             kelompokObj: k,
             sessions: []
           });
@@ -712,13 +751,17 @@ function getScheduleRosterGroups(sessions) {
     };
     const klp = row.kelompokObj || resolveKelompok(sampleRef);
     const members = getMembersOfKelompok(klp || sampleRef, { ignoreMapelFilter: true })
-      .filter(m => !m.Status || m.Status === 'Aktif')
+      .filter(m => schedIsMuridAktif(m) && !schedIsTempId(m.ID_Murid))
       .sort((a, b) => String(a.Nama || '').localeCompare(String(b.Nama || '')))
-      .map(m => ({
-        idMurid: m.ID_Murid,
-        nama: m.Nama,
-        mapelSpec: klp ? schedGetStudentMapel(klp, m.ID_Murid) : ''
-      }));
+      .map(m => {
+        const mpInfo = schedGetStudentMapelInfo(klp, m);
+        return {
+          idMurid: m.ID_Murid,
+          nama: m.Nama,
+          mapelSpec: mpInfo.mapelStr,
+          mapelSource: mpInfo.source
+        };
+      });
 
     const weekMapels = Array.from(new Set(
       row.sessions
@@ -737,6 +780,8 @@ function getScheduleRosterGroups(sessions) {
 
 function buildScheduleStudentRosterHTML(curW, sessions, { forExport = false, showEditBtn = false } = {}) {
   const groups = getScheduleRosterGroups(sessions);
+  const canEditMurid = !forExport && STATE.user?.Role === 'Admin' && typeof openMuridModal === 'function';
+
   if (groups.length === 0) {
     return `<div style="padding:24px; text-align:center; color:#94a3b8; font-size:12px; border:1px dashed #cbd5e1; border-radius:12px;">Belum ada kelompok pada filter jadwal minggu ini.</div>`;
   }
@@ -747,15 +792,36 @@ function buildScheduleStudentRosterHTML(curW, sessions, { forExport = false, sho
     const prg = getProgramByName(g.kategori);
     const prgColor = prg?.color || '#475569';
     const membersHtml = g.members.length === 0
-      ? `<div style="font-size:11px; color:#94a3b8; font-style:italic; padding:4px 0;">Belum ada anggota terdaftar.</div>`
-      : g.members.map((m, i) => `
-          <div style="font-size:11px; color:#1e293b; line-height:1.45; padding:2.5px 0; border-bottom:${i < g.members.length - 1 ? '1px solid #f1f5f9' : 'none'};">
-            <span style="color:#64748b; font-weight:700; display:inline-block; width:18px;">${i + 1}.</span><span style="font-weight:700;">${esc(m.nama)}</span>${m.mapelSpec ? ` <span style="display:inline-block; padding:0px 5px; border-radius:4px; background:#eef2ff; color:#4338ca; border:1px solid #c7d2fe; font-size:10px; font-weight:700; margin-left:2px;">${esc(m.mapelSpec)}</span>` : ''}
-          </div>
-        `).join('');
+      ? `<div style="font-size:11px; color:#94a3b8; font-style:italic; padding:4px 0;">Belum ada anggota aktif terdaftar.</div>`
+      : g.members.map((m, i) => {
+          const mapelBadge = m.mapelSpec
+            ? ` <span style="display:inline-block; padding:1px 6px; border-radius:4px; background:#eef2ff; color:#4338ca; border:1px solid #c7d2fe; font-size:9.5px; font-weight:700; line-height:1.25; margin-left:3px; vertical-align:middle;">${esc(m.mapelSpec)}</span>`
+            : '';
+          const quickEditMurid = canEditMurid
+            ? `<button type="button" data-id="${esc(m.idMurid)}" onclick="openMuridModal(this.dataset.id)" title="Koreksi data, status, atau mapel murid" class="ml-auto px-1.5 py-0.5 rounded text-[10px] font-bold text-slate-400 hover:text-brand hover:bg-slate-100 shrink-0">Edit</button>`
+            : '';
+
+          if (forExport) {
+            return `
+              <div style="font-size:11px; color:#1e293b; line-height:1.45; padding:3px 0; border-bottom:${i < g.members.length - 1 ? '1px solid #f1f5f9' : 'none'};">
+                <span style="color:#64748b; font-weight:700; display:inline-block; width:18px;">${i + 1}.</span><span style="font-weight:700;">${esc(m.nama)}</span>${mapelBadge}
+              </div>
+            `;
+          }
+
+          return `
+            <div class="flex items-center gap-1 py-1 text-[11px] text-slate-800 ${i < g.members.length - 1 ? 'border-b border-slate-100' : ''}">
+              <span class="text-slate-400 font-bold w-5 shrink-0">${i + 1}.</span>
+              <div class="min-w-0 flex-1 leading-snug">
+                <span class="font-bold text-slate-900">${esc(m.nama)}</span>${mapelBadge}
+              </div>
+              ${quickEditMurid}
+            </div>
+          `;
+        }).join('');
 
     const editBtnHtml = (!forExport && showEditBtn && g.idKelompok && !schedIsTempId(g.idKelompok))
-      ? `<button type="button" data-id="${esc(g.idKelompok)}" onclick="openKelompokModal(this.dataset.id)" class="px-2 py-0.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-[10px] font-bold text-slate-700 shrink-0">Edit</button>`
+      ? `<button type="button" data-id="${esc(g.idKelompok)}" onclick="openKelompokModal(this.dataset.id)" class="px-2 py-0.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-[10px] font-bold text-slate-700 shrink-0">Edit Klp</button>`
       : '';
 
     return `
@@ -764,7 +830,7 @@ function buildScheduleStudentRosterHTML(curW, sessions, { forExport = false, sho
           <div style="min-width:0;">
             <div style="font-size:12px; font-weight:800; color:#0f172a; line-height:1.25; word-break:break-word;">${esc(g.kelas)}</div>
             <div style="margin-top:2px; line-height:1.3;">
-              <span style="font-size:10px; font-weight:700; color:#475569;">${g.members.length} siswa</span>
+              <span style="font-size:10px; font-weight:700; color:#475569;">${g.members.length} siswa aktif</span>
               ${g.weekMapels.length ? `<span style="font-size:9.5px; color:#64748b; font-weight:600;"> • ${esc(g.weekMapels.join(', '))}</span>` : ''}
             </div>
           </div>
@@ -792,7 +858,7 @@ function buildScheduleStudentRosterHTML(curW, sessions, { forExport = false, sho
       }
       return `
         <div style="margin-top:10px;">
-          <div style="background:${esc(sec.color)}; color:#ffffff; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; margin-bottom:6px;">
+          <div style="background:${esc(sec.color)}; color:#ffffff; padding:6px 10px; border-radius:6px; font-size:11px; font-weight:800; line-height:1.2; letter-spacing:0.06em; text-transform:uppercase; margin-bottom:6px;">
             ${esc(sec.name)} <span style="opacity:0.85; font-weight:600;">(${sec.rows.length} kelompok)</span>
           </div>
           <table style="width:100%; border-collapse:collapse; table-layout:fixed; margin:-4px;">
@@ -804,9 +870,9 @@ function buildScheduleStudentRosterHTML(curW, sessions, { forExport = false, sho
 
     return `
       <div style="margin-top:14px; padding-top:12px; border-top:2px dashed #cbd5e1;">
-        <div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:4px;">
+        <div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:4px; line-height:1.3;">
           Daftar Siswa per Kelompok (${groups.length} kelas)
-          <span style="font-size:10px; font-weight:600; color:#64748b; margin-left:6px;">(Label biru = mapel khusus)</span>
+          <span style="font-size:10px; font-weight:600; color:#64748b; margin-left:6px;">(Label biru = mapel khusus yang diikuti)</span>
         </div>
         ${sectionsHtml}
       </div>
@@ -867,7 +933,7 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
     if (forExport) {
       return `<th style="border:1px solid #cbd5e1; padding:8px 5px; text-align:center; background:#f1f5f9; color:#0f172a; vertical-align:middle;">
         <div style="font-size:12px; font-weight:800; line-height:1.2;">${h.toUpperCase()}</div>
-        <div style="font-size:10px; font-weight:600; color:#475569; margin-top:2px;">${esc(formatShortDate(ymd))}</div>
+        <div style="font-size:10px; font-weight:600; color:#475569; margin-top:2px; line-height:1.2;">${esc(formatShortDate(ymd))}</div>
       </th>`;
     }
     return `<th class="border border-slate-300 px-2 py-2.5 text-center min-w-[125px] ${isToday ? 'bg-brand text-white' : 'bg-slate-100 text-slate-800'}">
@@ -883,7 +949,7 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
     // Banner pembatas per program
     const dividerRow = forExport
       ? `<tr>
-          <td colspan="${totalCols}" style="border:1px solid #cbd5e1; border-top:${secIdx > 0 ? '4px solid #ffffff' : '1px solid #cbd5e1'}; padding:7px 10px; background:${esc(prgColor)}; color:#ffffff; text-align:center; font-size:12px; font-weight:800; letter-spacing:0.08em; text-transform:uppercase;">
+          <td colspan="${totalCols}" style="border:1px solid #cbd5e1; border-top:${secIdx > 0 ? '4px solid #ffffff' : '1px solid #cbd5e1'}; padding:7px 10px; background:${esc(prgColor)}; color:#ffffff; text-align:center; vertical-align:middle; font-size:12px; font-weight:800; line-height:1.25; letter-spacing:0.08em; text-transform:uppercase;">
             ${esc(sec.name)} <span style="font-size:10px; font-weight:600; opacity:0.9;">(${sec.rows.length} ${sec.isPrivatLike ? 'siswa/kelas' : 'kelas'})</span>
           </td>
         </tr>`
@@ -896,7 +962,7 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
     const repeatHeaderRow = secIdx > 0
       ? (forExport
           ? `<tr>
-              <th style="border:1px solid #cbd5e1; padding:7px 8px; background:#f1f5f9; color:#0f172a; font-size:11px; font-weight:800; text-align:left;">${firstColLabel}</th>
+              <th style="border:1px solid #cbd5e1; padding:7px 8px; background:#f1f5f9; color:#0f172a; font-size:11px; font-weight:800; line-height:1.2; text-align:left; vertical-align:middle;">${firstColLabel}</th>
               ${buildDayHeaderCells()}
             </tr>`
           : `<tr>
@@ -912,7 +978,7 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
           .filter(s => sessionMatchesDay(s, ymd, h))
           .sort((a, b) => String(a.Jam_Mulai || '').localeCompare(String(b.Jam_Mulai || '')));
 
-        const cardsHtml = list.map(s => {
+        const cardsHtml = list.map((s, cIdx) => {
           const pgj = pgjMap[schedIdKey(s.ID_Pengajar)];
           const rng = rngMap[schedIdKey(s.ID_Ruangan)];
           const isLibur = s.Status_Sesi === 'Kosong / Libur';
@@ -925,11 +991,11 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
           const jamStr = schedFormatTimeRange(s.Jam_Mulai, s.Jam_Selesai);
 
           if (forExport) {
-            return `<div style="border-radius:7px; padding:6px 5px; margin-bottom:4px; text-align:center; background:${esc(bg)}; color:${fg}; border:1px solid rgba(0,0,0,0.08); line-height:1.25; word-break:break-word; box-sizing:border-box;">
-              <div style="font-size:11px; font-weight:800; ${isLibur ? 'text-decoration:line-through;' : ''}">${esc(s.Mapel)}</div>
-              <div style="font-size:10px; font-weight:600; margin-top:1px;">${esc(jamStr)}</div>
-              ${pgj ? `<div style="font-size:9.5px; font-weight:700; margin-top:1px;">${esc(pgj.Nama)}</div>` : ''}
-              ${rng ? `<div style="margin-top:3px;"><span style="display:inline-block; font-size:9px; font-weight:700; padding:1px 6px; border-radius:4px; background:rgba(0,0,0,0.14); color:${fg};">${esc(rng.Nama_Ruang)}</span></div>` : ''}
+            return `<div style="border-radius:7px; padding:6px 5px; margin-bottom:${cIdx < list.length - 1 ? '4px' : '0px'}; text-align:center; background:${esc(bg)}; color:${fg}; border:1px solid rgba(0,0,0,0.08); line-height:1.25; word-break:break-word; box-sizing:border-box;">
+              <div style="font-size:11px; font-weight:800; line-height:1.25; ${isLibur ? 'text-decoration:line-through;' : ''}">${esc(s.Mapel)}</div>
+              <div style="font-size:10px; font-weight:600; margin-top:2px; line-height:1.2;">${esc(jamStr)}</div>
+              ${pgj ? `<div style="font-size:9.5px; font-weight:700; margin-top:2px; line-height:1.2;">${esc(pgj.Nama)}</div>` : ''}
+              ${rng ? `<div style="margin-top:3px; line-height:1.2;"><span style="display:inline-block; font-size:9px; font-weight:700; padding:2px 6px; border-radius:4px; background:rgba(0,0,0,0.15); color:${fg}; line-height:1.1;">${esc(rng.Nama_Ruang)}</span></div>` : ''}
             </div>`;
           }
 
@@ -971,7 +1037,7 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
       if (forExport) {
         return `
           <tr>
-            <td style="border:1px solid #cbd5e1; border-left:4px solid ${esc(prgColor)}; padding:8px 8px; background:#f8fafc; vertical-align:top; word-break:break-word;">
+            <td style="border:1px solid #cbd5e1; border-left:4px solid ${esc(prgColor)}; padding:8px 8px; background:#f8fafc; vertical-align:middle; word-break:break-word;">
               <div style="font-size:12px; font-weight:800; color:#0f172a; line-height:1.25;">${esc(row.kelas)}</div>
             </td>
             ${cells}
@@ -984,7 +1050,7 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
           <td class="border border-slate-300 px-3 py-2 bg-slate-50/90 align-top ${tdStickyCls} min-w-[155px]" style="border-left:4px solid ${esc(prgColor)};">
             <div class="text-xs font-extrabold text-slate-900 leading-tight">${esc(row.kelas)}</div>
             <div class="flex flex-wrap items-center gap-1 mt-1">
-              ${!readOnly && row.memberCount > 0 ? `<span class="text-[10px] text-slate-500 font-semibold">${row.memberCount} siswa</span>` : ''}
+              ${!readOnly && row.memberCount > 0 ? `<span class="text-[10px] text-slate-500 font-semibold">${row.memberCount} siswa aktif</span>` : ''}
             </div>
           </td>
           ${cells}
@@ -1007,7 +1073,7 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
         </colgroup>
         <thead>
           <tr>
-            <th style="border:1px solid #cbd5e1; padding:8px 8px; background:#f1f5f9; color:#0f172a; font-size:12px; font-weight:800; text-align:left;">
+            <th style="border:1px solid #cbd5e1; padding:8px 8px; background:#f1f5f9; color:#0f172a; font-size:12px; font-weight:800; line-height:1.2; text-align:left; vertical-align:middle;">
               ${firstHeaderTitle}
             </th>
             ${buildDayHeaderCells()}
@@ -1121,9 +1187,125 @@ function buildMobileScheduleCardsHTML(curW, sessions, { readOnly = false, allWee
 
 /**
  * =========================================================================
- * 4. MODAL TAMBAH/EDIT SESI, DUPLIKAT MINGGU & AUDIT BENTROK
+ * 4. MODAL TAMBAH/EDIT SESI (PEMILIH JAM 24 JAM + OTOMATIS +90 MENIT)
  * =========================================================================
  */
+function build24hHourOptions(selectedHH) {
+  const hours = [];
+  for (let h = 5; h <= 23; h++) hours.push(String(h).padStart(2, '0'));
+  if (selectedHH && !hours.includes(selectedHH)) {
+    hours.push(selectedHH);
+    hours.sort();
+  }
+  return hours.map(h => `<option value="${h}" ${h === selectedHH ? 'selected' : ''}>${h}</option>`).join('');
+}
+
+function build24hMinuteOptions(selectedMM) {
+  const mins = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
+  if (selectedMM && !mins.includes(selectedMM)) {
+    mins.push(selectedMM);
+    mins.sort();
+  }
+  return mins.map(m => `<option value="${m}" ${m === selectedMM ? 'selected' : ''}>${m}</option>`).join('');
+}
+
+function set24hSelectValue(prefix, hhmm) {
+  const norm = schedNormalizeHHMM(hhmm, '16:00');
+  const [hh, mm] = norm.split(':');
+  const hEl = document.getElementById(`${prefix}-h`);
+  const mEl = document.getElementById(`${prefix}-m`);
+  if (hEl) {
+    if (!Array.from(hEl.options).some(o => o.value === hh)) {
+      const opt = document.createElement('option');
+      opt.value = hh;
+      opt.textContent = hh;
+      hEl.appendChild(opt);
+    }
+    hEl.value = hh;
+  }
+  if (mEl) {
+    if (!Array.from(mEl.options).some(o => o.value === mm)) {
+      const opt = document.createElement('option');
+      opt.value = mm;
+      opt.textContent = mm;
+      mEl.appendChild(opt);
+    }
+    mEl.value = mm;
+  }
+  return norm;
+}
+
+function syncSesiDurationUI() {
+  const f = document.getElementById('form-sesi');
+  if (!f) return;
+  const sMin = timeToMin(f.Jam_Mulai.value);
+  const eMin = timeToMin(f.Jam_Selesai.value);
+  const diff = (sMin >= 0 && eMin > sMin) ? (eMin - sMin) : 0;
+
+  const badge = document.getElementById('sesi-duration-label');
+  if (badge) {
+    badge.textContent = diff > 0 ? `Durasi: ${diff} menit` : 'Jam selesai ≤ jam mulai';
+    badge.className = diff > 0
+      ? 'text-[11px] font-bold text-slate-500'
+      : 'text-[11px] font-bold text-rose-600';
+  }
+
+  document.querySelectorAll('[data-dur-preset]').forEach(btn => {
+    const val = Number(btn.dataset.durPreset);
+    const active = diff === val;
+    btn.className = active
+      ? 'px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-brand text-white transition'
+      : 'px-2 py-0.5 rounded-lg text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 transition';
+  });
+}
+
+function onSesiStartTimeChange() {
+  const f = document.getElementById('form-sesi');
+  const hEl = document.getElementById('sesi-start-h');
+  const mEl = document.getElementById('sesi-start-m');
+  if (!f || !hEl || !mEl) return;
+
+  const startVal = `${hEl.value}:${mEl.value}`;
+  f.Jam_Mulai.value = startVal;
+
+  const dur = Number(window.__sesiDurationMin) > 0 ? Number(window.__sesiDurationMin) : 90;
+  const autoEnd = addMinutesToTime(startVal, dur);
+  f.Jam_Selesai.value = set24hSelectValue('sesi-end', autoEnd);
+
+  syncSesiDurationUI();
+  updateSesiValidationUI();
+}
+
+function onSesiEndTimeChange() {
+  const f = document.getElementById('form-sesi');
+  const hEl = document.getElementById('sesi-end-h');
+  const mEl = document.getElementById('sesi-end-m');
+  if (!f || !hEl || !mEl) return;
+
+  const endVal = `${hEl.value}:${mEl.value}`;
+  f.Jam_Selesai.value = endVal;
+
+  const sMin = timeToMin(f.Jam_Mulai.value);
+  const eMin = timeToMin(endVal);
+  if (sMin >= 0 && eMin > sMin) {
+    window.__sesiDurationMin = eMin - sMin;
+  }
+
+  syncSesiDurationUI();
+  updateSesiValidationUI();
+}
+
+function setSesiDurationPreset(mins) {
+  const f = document.getElementById('form-sesi');
+  if (!f) return;
+  const dur = Math.max(15, Number(mins) || 90);
+  window.__sesiDurationMin = dur;
+  const autoEnd = addMinutesToTime(f.Jam_Mulai.value, dur);
+  f.Jam_Selesai.value = set24hSelectValue('sesi-end', autoEnd);
+  syncSesiDurationUI();
+  updateSesiValidationUI();
+}
+
 function syncHariMingguFromDate(ymd) {
   const f = document.getElementById('form-sesi');
   if (!f || !ymd) return;
@@ -1230,15 +1412,16 @@ function updateSesiValidationUI() {
 }
 
 function getMapelSuggestionList() {
+  const fromCore = typeof getAllKnownMapelList === 'function' ? getAllKnownMapelList() : [];
   const defaults = [
     'Matematika', 'Matematika Wajib', 'Matematika Minat',
     'Fisika', 'Kimia', 'Biologi',
-    'Bahasa Inggris', 'Bahasa Indonesia',
-    'IPA', 'IPS', 'Ekonomi', 'Geografi', 'Sosiologi', 'Sejarah',
+    'B. Inggris', 'B. Indonesia',
+    'IPA', 'IPAS', 'IPS', 'Ekonomi', 'Geografi', 'Sosiologi', 'Sejarah',
     'TKA', 'UTBK', 'SNBT', 'Calistung'
   ];
   const existing = (STATE.data?.Jadwal_Sesi || []).map(s => String(s.Mapel || '').trim()).filter(Boolean);
-  return Array.from(new Set([...existing, ...defaults])).sort((a, b) => a.localeCompare(b));
+  return Array.from(new Set([...fromCore, ...existing, ...defaults])).sort((a, b) => a.localeCompare(b));
 }
 
 function openSesiModal(idSesi = '', prefill = null) {
@@ -1266,13 +1449,20 @@ function openSesiModal(idSesi = '', prefill = null) {
   }
 
   const useCustom = Boolean((existing?.Kelas_Kelompok || prefill?.Kelas_Kelompok) && !matchedKlp);
-  const s = existing ? { ...existing, Tanggal: initDate } : {
+  const initStart = schedNormalizeHHMM(existing?.Jam_Mulai || prefill?.Jam_Mulai || '14:30', '14:30');
+  const initEndRaw = existing?.Jam_Selesai || prefill?.Jam_Selesai || addMinutesToTime(initStart, 90);
+  const initEnd = schedNormalizeHHMM(initEndRaw, addMinutesToTime(initStart, 90));
+
+  const initDiff = timeToMin(initEnd) - timeToMin(initStart);
+  window.__sesiDurationMin = initDiff > 0 ? initDiff : 90;
+
+  const s = existing ? { ...existing, Tanggal: initDate, Jam_Mulai: initStart, Jam_Selesai: initEnd } : {
     ID_Sesi: '',
     Minggu_Ke: prefill?.Minggu_Ke || buildWeekObj(getMondayOf(parseYMD(initDate))).label || curW.label,
     Tanggal: initDate,
     Hari: prefill?.Hari || getHariName(parseYMD(initDate)),
-    Jam_Mulai: prefill?.Jam_Mulai || '14:30',
-    Jam_Selesai: prefill?.Jam_Selesai || '16:00',
+    Jam_Mulai: initStart,
+    Jam_Selesai: initEnd,
     Kategori: matchedKlp?.Program || prefill?.Kategori || '',
     ID_Kelompok: matchedKlp?.ID_Kelompok || '',
     Kelas_Kelompok: matchedKlp?.Nama_Kelompok || prefill?.Kelas_Kelompok || '',
@@ -1282,6 +1472,9 @@ function openSesiModal(idSesi = '', prefill = null) {
     Status_Sesi: 'Terjadwal',
     Catatan: ''
   };
+
+  const [startH, startM] = s.Jam_Mulai.split(':');
+  const [endH, endM] = s.Jam_Selesai.split(':');
 
   window.__sesiKeepOpen = false;
   const selectVal = useCustom ? '__CUSTOM__' : (s.ID_Kelompok || '');
@@ -1310,6 +1503,8 @@ function openSesiModal(idSesi = '', prefill = null) {
         <input type="hidden" name="ID_Sesi" value="${esc(s.ID_Sesi)}" />
         <input type="hidden" name="Minggu_Ke" value="${esc(s.Minggu_Ke)}" />
         <input type="hidden" name="Kelas_Kelompok" value="${esc(s.Kelas_Kelompok)}" />
+        <input type="hidden" name="Jam_Mulai" value="${esc(s.Jam_Mulai)}" />
+        <input type="hidden" name="Jam_Selesai" value="${esc(s.Jam_Selesai)}" />
 
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal</label>
@@ -1320,20 +1515,43 @@ function openSesiModal(idSesi = '', prefill = null) {
           <input name="Hari" value="${esc(s.Hari)}" readonly class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-600" />
         </div>
 
+        <!-- Pemilih Jam 24 Jam + Otomatis +90 Menit -->
         <div>
-          <label class="block text-xs font-semibold text-slate-600 mb-1">Jam Mulai</label>
-          <input type="time" name="Jam_Mulai" value="${esc(s.Jam_Mulai)}" onchange="updateSesiValidationUI()" required class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Jam Mulai (24 Jam)</label>
+          <div class="flex items-center gap-1.5">
+            <select id="sesi-start-h" onchange="onSesiStartTimeChange()" class="flex-1 px-2.5 py-2 rounded-xl border border-slate-300 font-bold text-center bg-white ring-brand">
+              ${build24hHourOptions(startH)}
+            </select>
+            <span class="font-extrabold text-slate-400">:</span>
+            <select id="sesi-start-m" onchange="onSesiStartTimeChange()" class="flex-1 px-2.5 py-2 rounded-xl border border-slate-300 font-bold text-center bg-white ring-brand">
+              ${build24hMinuteOptions(startM)}
+            </select>
+          </div>
         </div>
         <div>
-          <label class="block text-xs font-semibold text-slate-600 mb-1">Jam Selesai</label>
-          <input type="time" name="Jam_Selesai" value="${esc(s.Jam_Selesai)}" onchange="updateSesiValidationUI()" required class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
+          <div class="flex items-center justify-between gap-1 mb-1">
+            <label class="block text-xs font-semibold text-slate-600">Jam Selesai (24 Jam)</label>
+            <div class="flex items-center gap-1">
+              ${[60, 90, 120].map(m => `<button type="button" data-dur-preset="${m}" onclick="setSesiDurationPreset(${m})" class="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-slate-100 text-slate-600">+${m}m</button>`).join('')}
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <select id="sesi-end-h" onchange="onSesiEndTimeChange()" class="flex-1 px-2.5 py-2 rounded-xl border border-slate-300 font-bold text-center bg-white ring-brand">
+              ${build24hHourOptions(endH)}
+            </select>
+            <span class="font-extrabold text-slate-400">:</span>
+            <select id="sesi-end-m" onchange="onSesiEndTimeChange()" class="flex-1 px-2.5 py-2 rounded-xl border border-slate-300 font-bold text-center bg-white ring-brand">
+              ${build24hMinuteOptions(endM)}
+            </select>
+          </div>
+          <p id="sesi-duration-label" class="text-[11px] font-bold text-slate-500 mt-1"></p>
         </div>
 
         <div class="sm:col-span-2">
           <label class="block text-xs font-semibold text-slate-600 mb-1">Kelompok Belajar</label>
           <select name="ID_Kelompok" onchange="handleSesiKelompokChange(this.value)" required class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand">
             <option value="">-- Pilih Kelompok Belajar --</option>
-            ${kelompokOptions.map(k => `<option value="${esc(k.ID_Kelompok)}" ${schedSameId(selectVal, k.ID_Kelompok) ? 'selected' : ''}>${esc(k.Nama_Kelompok)} • ${esc(k.Program)} (${parseIdList(k.Anggota_IDs).length} siswa)${k.Status === 'Nonaktif' ? ' [Nonaktif]' : ''}</option>`).join('')}
+            ${kelompokOptions.map(k => `<option value="${esc(k.ID_Kelompok)}" ${schedSameId(selectVal, k.ID_Kelompok) ? 'selected' : ''}>${esc(k.Nama_Kelompok)} • ${esc(k.Program)} (${countActiveKelompokMembers(k)} siswa aktif)${k.Status === 'Nonaktif' ? ' [Nonaktif]' : ''}</option>`).join('')}
             <option value="__CUSTOM__" ${selectVal === '__CUSTOM__' ? 'selected' : ''}>+ Nama Kelas Manual / Lainnya</option>
           </select>
         </div>
@@ -1401,6 +1619,7 @@ function openSesiModal(idSesi = '', prefill = null) {
   `);
 
   syncSesiPengajarChips(s.ID_Pengajar);
+  syncSesiDurationUI();
   updateSesiValidationUI();
 
   document.getElementById('form-sesi').onsubmit = (e) => {
@@ -1413,6 +1632,9 @@ function openSesiModal(idSesi = '', prefill = null) {
     if (!fd.Tanggal) {
       return showToast('Pilih tanggal sesi terlebih dahulu.', 'warning');
     }
+
+    fd.Jam_Mulai = schedNormalizeHHMM(fd.Jam_Mulai, '14:30');
+    fd.Jam_Selesai = schedNormalizeHHMM(fd.Jam_Selesai, addMinutesToTime(fd.Jam_Mulai, 90));
 
     const parsedDate = parseYMD(fd.Tanggal);
     fd.Hari = getHariName(parsedDate);
@@ -1442,11 +1664,12 @@ function openSesiModal(idSesi = '', prefill = null) {
       return showToast('Jam selesai harus lebih besar dari jam mulai.', 'warning');
     }
 
+    const usedDur = Math.max(30, timeToMin(fd.Jam_Selesai) - timeToMin(fd.Jam_Mulai));
     saveSesiToDraft(fd, existing);
     renderCurrentTab();
 
     if (keepOpen) {
-      const rawNextEnd = addMinutesToTime(fd.Jam_Selesai, 90);
+      const rawNextEnd = addMinutesToTime(fd.Jam_Selesai, usedDur || 90);
       const nextEnd = timeToMin(rawNextEnd) > timeToMin(fd.Jam_Selesai) ? rawNextEnd : '23:59';
       showToast('Masuk draft! Lanjut isi sesi berikutnya.', 'info');
       openSesiModal('', {
@@ -1462,13 +1685,13 @@ function openSesiModal(idSesi = '', prefill = null) {
       });
     } else {
       closeModal();
-      const onJadwal = STATE.currentTab === 'jadwal';
-      const movedWeek = onJadwal && targetWeek.key !== STATE.filters.weekKey;
+      const onJadwalOrAbsen = STATE.currentTab === 'jadwal' || STATE.currentTab === 'absensi';
+      const movedWeek = STATE.currentTab === 'jadwal' && targetWeek.key !== STATE.filters.weekKey;
       showToast(
         movedWeek
           ? `Masuk draft di minggu ${targetWeek.label}! Klik Simpan Semua jika selesai.`
-          : (onJadwal
-              ? 'Masuk draft jadwal! Klik Simpan Semua jika sudah selesai.'
+          : (onJadwalOrAbsen
+              ? 'Masuk draft jadwal! Klik Simpan Semua di banner kuning.'
               : 'Masuk draft! Buka menu Jadwal & klik Simpan Semua.'),
         'info'
       );
@@ -1651,9 +1874,9 @@ function buildExportHeaderHTML(title, curW, filterInfo = '') {
       <div style="display:flex; align-items:center; gap:12px;">
         ${renderLogoHTML('w-12 h-12', 'rounded-xl')}
         <div>
-          <div style="font-size:20px; font-weight:800; line-height:1.15; color:#0f172a;">${esc(nama)}</div>
-          <div style="font-size:12px; color:#475569; font-weight:600;">${esc(title)} — ${esc(curW.label)} ${ta ? `• ${esc(ta)}` : ''}</div>
-          ${filterInfo ? `<div style="font-size:11px; color:${esc(themeColor)}; font-weight:700; margin-top:2px;">${esc(filterInfo)}</div>` : ''}
+          <div style="font-size:20px; font-weight:800; line-height:1.2; color:#0f172a;">${esc(nama)}</div>
+          <div style="font-size:12px; color:#475569; font-weight:600; line-height:1.3;">${esc(title)} — ${esc(curW.label)} ${ta ? `• ${esc(ta)}` : ''}</div>
+          ${filterInfo ? `<div style="font-size:11px; color:${esc(themeColor)}; font-weight:700; margin-top:2px; line-height:1.25;">${esc(filterInfo)}</div>` : ''}
         </div>
       </div>
       <div style="text-align:right; font-size:11px; color:#64748b; white-space:nowrap;">Dicetak: ${esc(formatFullDate(toYMD(new Date())))}</div>
@@ -1676,14 +1899,14 @@ function buildExportScheduleHTML(curW, sessions, { includeRoster = false } = {})
 
   const legend = pgjList.map(p => {
     const bg = p.Warna_Hex || '#cbd5e1';
-    return `<span style="display:inline-block; padding:3px 10px; border-radius:999px; font-size:11px; font-weight:700; margin:2px 4px 2px 0; border:1px solid rgba(0,0,0,0.12); background:${esc(bg)}; color:${getContrastColor(bg)};">${esc(p.Nama)}</span>`;
+    return `<span style="display:inline-block; padding:4px 10px; border-radius:999px; font-size:11px; font-weight:700; line-height:1.15; vertical-align:middle; margin:2px 4px 2px 0; border:1px solid rgba(0,0,0,0.12); background:${esc(bg)}; color:${getContrastColor(bg)};">${esc(p.Nama)}</span>`;
   }).join('');
 
   return `
     <div style="font-family:'Plus Jakarta Sans','Inter',sans-serif; color:#0f172a; background:#ffffff;">
       ${buildExportHeaderHTML('Jadwal KBM', curW, filterInfo)}
       ${buildScheduleTableHTML(curW, sessions, { readOnly: true, forExport: true })}
-      ${legend ? `<div style="margin-top:12px; padding-top:10px; border-top:1px solid #e2e8f0;"><span style="font-size:11px; font-weight:700; color:#475569; margin-right:6px;">Warna Pengajar:</span>${legend}</div>` : ''}
+      ${legend ? `<div style="margin-top:12px; padding-top:10px; border-top:1px solid #e2e8f0; line-height:1.8;"><span style="font-size:11px; font-weight:700; color:#475569; margin-right:6px; vertical-align:middle;">Warna Pengajar:</span>${legend}</div>` : ''}
       ${includeRoster ? buildScheduleStudentRosterHTML(curW, sessions, { forExport: true, showEditBtn: false }) : ''}
     </div>
   `;
@@ -1799,10 +2022,11 @@ function copyScheduleWA() {
 
 /**
  * =========================================================================
- * 6. ABSENSI & JURNAL (ABSENSI PINTAR PER MAPEL + OPTIMISTIC UI)
+ * 6. ABSENSI & JURNAL (ABSENSI PINTAR PER MAPEL + KOREKSI CEPAT ADMIN)
  * =========================================================================
  */
 function renderAbsensiHTML() {
+  const isAdmin = STATE.user?.Role === 'Admin';
   const weeks = getAvailableWeeks();
   if (!weeks.some(w => w.key === STATE.filters.absenWeekKey)) {
     STATE.filters.absenWeekKey = getCurrentWeekObj().key;
@@ -1851,6 +2075,8 @@ function renderAbsensiHTML() {
       </div>
     </div>
 
+    ${buildDraftStickyBannerHTML()}
+
     ${list.length === 0 ? `
       <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-400">
         Tidak ada sesi pada filter minggu/status ini.
@@ -1862,7 +2088,8 @@ function renderAbsensiHTML() {
           const rng = rngMap[schedIdKey(s.ID_Ruangan)];
           const isLibur = s.Status_Sesi === 'Kosong / Libur';
           const isDone = s.Status_Sesi === 'Selesai';
-          const isDraft = schedIsSesiDraftId(s.ID_Sesi);
+          const isDraft = isSesiDraft(s.ID_Sesi);
+          const isNewDraft = schedIsSesiDraftId(s.ID_Sesi);
           const isSyncing = schedIsSesiSyncing(s.ID_Sesi) || schedIsAbsenSyncing(s.ID_Sesi);
           const bg = isLibur ? '#cbd5e1' : (pgj?.Warna_Hex || '#94a3b8');
 
@@ -1871,7 +2098,7 @@ function renderAbsensiHTML() {
           const split = splitSessionMembersByMapel(s);
           const memberLabel = split.skipped.length > 0
             ? `${split.matched.length} siswa sesuai mapel (+${split.skipped.length} lain)`
-            : `${split.matched.length} anggota`;
+            : `${split.matched.length} anggota aktif`;
           const jurnal = savedAbs.find(a => a.Jurnal_Materi)?.Jurnal_Materi || '';
 
           return `
@@ -1882,7 +2109,7 @@ function renderAbsensiHTML() {
                   <div class="flex items-start justify-between gap-2">
                     <p class="text-sm font-extrabold text-slate-900 truncate ${isLibur ? 'line-through opacity-60' : ''}">${esc(s.Kelas_Kelompok)} • ${esc(s.Mapel)}</p>
                     <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 ${isSyncing ? 'bg-sky-50 text-sky-700 border border-sky-200' : (isLibur ? 'bg-slate-200 text-slate-600' : (isDone ? 'bg-emerald-50 text-emerald-700' : (isDraft ? 'bg-amber-100 text-amber-800' : 'bg-brand-soft text-brand')))}">
-                      ${isSyncing ? 'Menyinkronkan...' : (isDraft ? 'Draft' : esc(s.Status_Sesi || 'Terjadwal'))}
+                      ${isSyncing ? 'Menyinkronkan...' : (isDraft ? '• Draft' : esc(s.Status_Sesi || 'Terjadwal'))}
                     </span>
                   </div>
                   <p class="text-xs text-slate-500 font-semibold">${esc(s.Hari)}, ${esc(formatShortDate(s.Tanggal))} • ${esc(schedFormatTimeRange(s.Jam_Mulai, s.Jam_Selesai))}</p>
@@ -1890,12 +2117,19 @@ function renderAbsensiHTML() {
                   ${jurnal ? `<p class="text-[11px] text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1.5 border border-slate-100 line-clamp-2">“${esc(jurnal)}”</p>` : ''}
                 </div>
               </div>
-              <div class="flex justify-end">
-                ${isLibur ? `<span class="text-xs text-slate-400 font-semibold">Sesi Libur</span>`
-                  : (isDraft ? `<button type="button" onclick="switchTab('jadwal')" class="px-3 py-1.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-bold">Simpan Draft Dulu</button>`
-                  : `<button type="button" data-sesi-id="${esc(s.ID_Sesi)}" onclick="openAbsensiModal(this.dataset.sesiId)" class="w-full py-2 rounded-xl text-xs font-bold ${isDone ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200' : 'bg-brand hover-brand text-white'}">
-                      ${isDone ? 'Edit Absensi & Jurnal' : 'Isi Absensi & Jurnal'}
-                    </button>`)}
+              <div class="flex items-center gap-2">
+                ${isAdmin && !isSyncing ? `
+                  <button type="button" data-sesi-id="${esc(s.ID_Sesi)}" onclick="openSesiModal(this.dataset.sesiId)" title="Koreksi jam, pengajar, mapel, atau status sesi" class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold shrink-0 flex items-center gap-1">
+                    <i data-lucide="pencil" class="w-3.5 h-3.5"></i> Edit Sesi
+                  </button>
+                ` : ''}
+                <div class="flex-1">
+                  ${isLibur ? `<div class="w-full py-2 text-center text-xs text-slate-400 font-semibold bg-slate-50 rounded-xl">Sesi Libur</div>`
+                    : (isNewDraft ? `<button type="button" onclick="saveAllJadwalDraft()" class="w-full py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold">Simpan Draft Dulu</button>`
+                    : `<button type="button" data-sesi-id="${esc(s.ID_Sesi)}" onclick="openAbsensiModal(this.dataset.sesiId)" class="w-full py-2 rounded-xl text-xs font-bold ${isDone ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200' : 'bg-brand hover-brand text-white'}">
+                        ${isDone ? 'Edit Absensi & Jurnal' : 'Isi Absensi & Jurnal'}
+                      </button>`)}
+                </div>
               </div>
             </div>
           `;
@@ -1976,7 +2210,7 @@ function openAbsensiModal(idSesi) {
   const muridMap = {};
   (STATE.data?.Murid || []).forEach(m => { muridMap[schedIdKey(m.ID_Murid)] = m; });
 
-  // Peserta utama: anggota kelompok yang sesuai mapel sesi ini
+  // Peserta utama: anggota kelompok aktif yang sesuai mapel sesi ini
   const items = split.matched.map(({ murid, mapelSpec }) => {
     const mKey = schedIdKey(murid.ID_Murid);
     const savedTipe = absByMurid[mKey]?.Tipe_Peserta;
@@ -1996,13 +2230,14 @@ function openAbsensiModal(idSesi) {
     if (mKey && !permMatchedIds.has(mKey) && muridMap[mKey]) {
       const isPerm = permAllIds.has(mKey);
       const normTipe = schedNormalizeTipePeserta(a.Tipe_Peserta, isPerm);
+      const mpInfo = schedGetStudentMapelInfo(klp, muridMap[mKey]);
       items.push({
         ID_Murid: mKey,
         Status_Absen: a.Status_Absen || 'Hadir',
         Tipe_Peserta: normTipe,
         badgeLabel: normTipe === 'Sisipan' ? 'Sisipan / Gabung' : '',
         isPermanent: isPerm,
-        mapelSpec: klp ? schedGetStudentMapel(klp, mKey) : ''
+        mapelSpec: mpInfo.mapelStr
       });
     }
   });
@@ -2039,7 +2274,7 @@ function renderAbsensiModalBody({ clearTrialDraft = false } = {}) {
   (STATE.data?.Murid || []).forEach(m => { muridMap[schedIdKey(m.ID_Murid)] = m; });
   const includedIds = new Set(items.map(it => schedIdKey(it.ID_Murid)));
   const otherMurids = (STATE.data?.Murid || [])
-    .filter(m => m.Status === 'Aktif' && !schedIsTempId(m.ID_Murid) && !includedIds.has(schedIdKey(m.ID_Murid)))
+    .filter(m => schedIsMuridAktif(m) && !schedIsTempId(m.ID_Murid) && !includedIds.has(schedIdKey(m.ID_Murid)))
     .sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
 
   const klpFeeInfo = (isAdmin && klp)
@@ -2053,12 +2288,19 @@ function renderAbsensiModalBody({ clearTrialDraft = false } = {}) {
   openModal(`
     <div id="absen-modal-outer" class="p-5 overflow-y-auto space-y-4">
       <div class="flex items-start justify-between gap-2">
-        <div>
+        <div class="min-w-0">
           <h3 class="text-lg font-extrabold text-slate-900">Absensi — ${esc(sesi.Kelas_Kelompok)}</h3>
           <p class="text-xs text-slate-500 font-semibold">${esc(sesi.Mapel)} • ${esc(sesi.Hari)}, ${esc(formatFullDate(sesi.Tanggal))} (${esc(schedFormatTimeRange(sesi.Jam_Mulai, sesi.Jam_Selesai))})</p>
           ${klpFeeInfo ? `<p class="text-[11px] text-emerald-700 font-bold mt-1">${esc(klpFeeInfo)}</p>` : ''}
         </div>
-        <button type="button" onclick="window.__absenModalState=null; closeModal()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${isAdmin ? `
+            <button type="button" data-sesi-id="${esc(sesi.ID_Sesi)}" onclick="window.__absenModalState=null; openSesiModal(this.dataset.sesiId)" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1">
+              <i data-lucide="pencil" class="w-3 h-3"></i> Koreksi Sesi
+            </button>
+          ` : ''}
+          <button type="button" onclick="window.__absenModalState=null; closeModal()" class="text-slate-400 hover:text-slate-600 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </div>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -2081,6 +2323,7 @@ function renderAbsensiModalBody({ clearTrialDraft = false } = {}) {
           const nm = m ? m.Nama : it.ID_Murid;
           const billingLbl = m ? estimateMuridBillingLabel(m, klp, it.Tipe_Peserta) : '';
           const badge = it.badgeLabel || (it.Tipe_Peserta === 'Sisipan' ? 'Sisipan / Gabung' : '');
+          const nonAktifNote = m && !schedIsMuridAktif(m) ? normalizeMuridStatus(m.Status) : '';
           return `
             <div class="p-3 rounded-xl border border-slate-200 bg-white space-y-2">
               <div class="flex items-center justify-between gap-2">
@@ -2089,6 +2332,7 @@ function renderAbsensiModalBody({ clearTrialDraft = false } = {}) {
                     ${esc(nm)}
                     ${it.mapelSpec ? `<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">${esc(it.mapelSpec)}</span>` : ''}
                     ${badge ? `<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">${esc(badge)}</span>` : ''}
+                    ${nonAktifNote ? `<span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">${esc(nonAktifNote)}</span>` : ''}
                   </p>
                   ${billingLbl ? `<p class="text-[10px] text-slate-500 font-semibold">${esc(billingLbl)}</p>` : ''}
                 </div>
@@ -2343,7 +2587,7 @@ async function submitAbsensiBatch() {
   const muridMap = {};
   (STATE.data?.Murid || []).forEach(m => { muridMap[schedIdKey(m.ID_Murid)] = m; });
 
-  // Optimistic update lokal (0 detik!) — identik dengan logika Code.gs V2.2
+  // Optimistic update lokal (0 detik!) — identik dengan logika Code.gs V2.3
   if (!Array.isArray(STATE.data.Absensi)) STATE.data.Absensi = [];
   STATE.data.Absensi = STATE.data.Absensi.filter(a => !schedSameId(a.ID_Sesi, idSesi));
   itemsPayload.forEach((it, idx) => {
@@ -2409,7 +2653,7 @@ async function submitAbsensiBatch() {
       _syncingAbsenIds.delete(idSesi);
       if (err?.authExpired) return;
       STATE.data.Absensi = (STATE.data.Absensi || []).filter(a => !schedSameId(a.ID_Sesi, idSesi)).concat(prevSesiAbs);
-      const sesiNow = (STATE.data.Jadwal_Sesi || []).find(s => schedSameId(s.ID_Sesi, idSesi));
+      const sesiNow = (STATE.data?.Jadwal_Sesi || []).find(s => schedSameId(s.ID_Sesi, idSesi));
       if (sesiNow) sesiNow.Status_Sesi = prevSesiStatus;
       if (typeof saveDataToCache === 'function') saveDataToCache();
       renderCurrentTab();
@@ -2488,7 +2732,7 @@ function getFilteredRekapData() {
     if (!studentMap.has(mKey)) {
       const m = muridMap[mKey];
       const klps = getKelompokOfMurid(mKey).map(k => {
-        const mp = schedGetStudentMapel(k, mKey);
+        const mp = schedGetStudentMapel(k, m || mKey);
         return mp ? `${k.Nama_Kelompok} (${mp})` : k.Nama_Kelompok;
       });
       studentMap.set(mKey, {
@@ -2601,7 +2845,10 @@ function renderRekapBodyHTML() {
                   <p class="text-[11px] text-slate-500 font-semibold">${esc(s.Hari)}, ${esc(formatFullDate(s.Tanggal))} (${esc(schedFormatTimeRange(s.Jam_Mulai, s.Jam_Selesai))}) • ${esc(pgjMap[schedIdKey(s.ID_Pengajar)] || '-')} • ${h}/${sAbs.length} hadir</p>
                   ${jurnal ? `<p class="text-xs text-slate-700 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-100">${esc(jurnal)}</p>` : `<p class="text-[11px] italic text-slate-400">Tidak ada catatan jurnal.</p>`}
                 </div>
-                <button type="button" data-sesi-id="${esc(s.ID_Sesi)}" onclick="openAbsensiModal(this.dataset.sesiId)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold shrink-0">Detail</button>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${isAdmin ? `<button type="button" data-sesi-id="${esc(s.ID_Sesi)}" onclick="openSesiModal(this.dataset.sesiId)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700">Edit Sesi</button>` : ''}
+                  <button type="button" data-sesi-id="${esc(s.ID_Sesi)}" onclick="openAbsensiModal(this.dataset.sesiId)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold">Detail</button>
+                </div>
               </div>
             `;
           }).join('')}
@@ -2652,6 +2899,8 @@ function renderRekapHTML() {
         <i data-lucide="download" class="w-3.5 h-3.5"></i> Export CSV
       </button>
     </div>
+
+    ${buildDraftStickyBannerHTML()}
 
     <div id="rekap-results-wrap" class="space-y-5">
       ${renderRekapBodyHTML()}
