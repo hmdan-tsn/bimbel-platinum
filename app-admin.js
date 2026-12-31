@@ -1,7 +1,7 @@
 /**
  * =========================================================================
  * BIMBEL PLATINUM — ADMIN (TAGIHAN, FEE, MURID, KELOMPOK, MASTER, SETTING)
- * Versi Revisi Selaras Code.gs V2.2 (Hardened)
+ * Versi Revisi Final Selaras Code.gs V2.2 & app-core.js (Hardened)
  * =========================================================================
  */
 
@@ -12,12 +12,15 @@ let __movingDashboardWidget = false;
  * 1. HELPER UMUM MASTER CRUD, FORM LOCK & UTILITAS AMAN
  * =========================================================================
  */
-function idKey(v) {
+function adminIdKey(v) {
+  if (typeof idKey === 'function') return idKey(v);
   return String(v ?? '').trim();
 }
 
-function sameId(a, b) {
-  return idKey(a) !== '' && idKey(a) === idKey(b);
+function adminSameId(a, b) {
+  if (typeof sameId === 'function') return sameId(a, b);
+  const ka = adminIdKey(a);
+  return ka !== '' && ka === adminIdKey(b);
 }
 
 function sanitizeFilename(name, fallback = 'File') {
@@ -28,6 +31,18 @@ function sanitizeFilename(name, fallback = 'File') {
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '');
   return cleaned || fallback;
+}
+
+function downloadAdminDataUrl(dataUrl, filename) {
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    try { a.remove(); } catch (_) {}
+  }, 150);
 }
 
 function openExternalBlank(url) {
@@ -76,6 +91,43 @@ function parseMapelAnggota(raw) {
   }
 }
 
+function formatMapelAnggotaValue(val) {
+  if (Array.isArray(val)) {
+    return val.map(x => String(x || '').trim()).filter(Boolean).join(', ');
+  }
+  return String(val || '')
+    .split(/[,;]+/)
+    .map(x => x.trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+function parseMapelInputToList(raw) {
+  const parts = String(raw || '')
+    .split(/[,;]+/)
+    .map(x => x.trim())
+    .filter(Boolean);
+  const seen = new Set();
+  const uniq = [];
+  parts.forEach(item => {
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniq.push(item);
+    }
+  });
+  return uniq;
+}
+
+function getAdminStudentMapelInKelompok(klp, idMurid) {
+  const key = adminIdKey(idMurid);
+  if (!klp || !key) return '';
+  const mapObj = parseMapelAnggota(klp.Mapel_Anggota);
+  if (mapObj[key] !== undefined) return formatMapelAnggotaValue(mapObj[key]);
+  const matchedKey = Object.keys(mapObj).find(k => adminSameId(k, key));
+  return matchedKey ? formatMapelAnggotaValue(mapObj[matchedKey]) : '';
+}
+
 function formatAdminTime(timeStr) {
   const raw = String(timeStr || '').trim();
   if (!raw) return '';
@@ -114,7 +166,7 @@ function syncSelfSessionAfterRefresh() {
     return;
   }
   if (!STATE.user?.ID_User) return;
-  const latest = (STATE.data?.Users || []).find(u => sameId(u.ID_User, STATE.user.ID_User));
+  const latest = (STATE.data?.Users || []).find(u => adminSameId(u.ID_User, STATE.user.ID_User));
   if (!latest) return;
 
   const safeFields = {
@@ -167,21 +219,23 @@ async function withFormLock(form, task) {
   }
 }
 
-function pruneSessionFeeOverridesMap(mapObj) {
-  const validSesiIds = new Set((STATE.data?.Jadwal_Sesi || []).map(s => idKey(s.ID_Sesi)).filter(Boolean));
+function pruneSessionFeeOverridesMap(mapObj, { allowEmptyPrune = false } = {}) {
+  const validSesiIds = new Set((STATE.data?.Jadwal_Sesi || []).map(s => adminIdKey(s.ID_Sesi)).filter(Boolean));
   const cleaned = {};
   Object.entries(mapObj || {}).forEach(([idSesi, val]) => {
-    const key = idKey(idSesi);
+    const key = adminIdKey(idSesi);
     if (!key) return;
-    if (validSesiIds.size === 0 || validSesiIds.has(key)) cleaned[key] = val;
+    if ((!allowEmptyPrune && validSesiIds.size === 0) || validSesiIds.has(key)) {
+      cleaned[key] = val;
+    }
   });
   return cleaned;
 }
 
 function pruneManualFeeRowsList(rows) {
-  const validPgjIds = new Set((STATE.data?.Pengajar || []).map(p => idKey(p.ID_Pengajar)).filter(Boolean));
+  const validPgjIds = new Set((STATE.data?.Pengajar || []).map(p => adminIdKey(p.ID_Pengajar)).filter(Boolean));
   if (validPgjIds.size === 0) return rows || [];
-  return (rows || []).filter(r => !idKey(r.idPengajar) || validPgjIds.has(idKey(r.idPengajar)));
+  return (rows || []).filter(r => !adminIdKey(r.idPengajar) || validPgjIds.has(adminIdKey(r.idPengajar)));
 }
 
 function deleteMasterRow(sheet, id, label = 'Data') {
@@ -213,6 +267,7 @@ async function saveSettingKeys(settingsObj, successMsg = 'Pengaturan berhasil di
     if (!STATE.data) STATE.data = {};
     STATE.data.Setting = updated || { ...(STATE.data.Setting || {}), ...settingsObj };
     if (settingsObj.Theme_Color) applyTheme(settingsObj.Theme_Color);
+    if (typeof saveDataToCache === 'function') saveDataToCache();
     await refreshData({ silent: true });
     if (!skipRender) renderAppShell();
     if (successMsg) showToast(successMsg);
@@ -395,7 +450,7 @@ function updatePaymentOverpayWarning() {
 
 function openPaymentModal(idMurid) {
   const ym = STATE.filters.bulan || toYMD(new Date()).slice(0, 7);
-  const b = calculateStudentBills(ym).find(x => sameId(x.murid.ID_Murid, idMurid));
+  const b = calculateStudentBills(ym).find(x => adminSameId(x.murid.ID_Murid, idMurid));
   if (!b) return;
   const canonicalMuridId = b.murid.ID_Murid;
   const p = b.payRecord || {
@@ -518,7 +573,7 @@ function buildNotaHTML(b, ym) {
   const namaBimbel = st.Nama_Bimbel || 'BIMBEL PLATINUM';
   const brand = st.Theme_Color || '#1d4ed8';
   const sesiMap = {};
-  (STATE.data?.Jadwal_Sesi || []).forEach(s => { sesiMap[idKey(s.ID_Sesi)] = s; });
+  (STATE.data?.Jadwal_Sesi || []).forEach(s => { sesiMap[adminIdKey(s.ID_Sesi)] = s; });
 
   const itemRows = [];
   if (b.basePaket > 0) {
@@ -531,7 +586,7 @@ function buildNotaHTML(b, ym) {
     .filter(a => BILLABLE_STATUSES.includes(a.Status_Absen) && (Number(a.Nominal_Tagihan || 0) > 0 || !b.hasPaket))
     .sort((x, y) => String(x.Tanggal || '').localeCompare(String(y.Tanggal || '')))
     .forEach(a => {
-      const s = sesiMap[idKey(a.ID_Sesi)];
+      const s = sesiMap[adminIdKey(a.ID_Sesi)];
       itemRows.push({
         label: `${formatShortDate(a.Tanggal)} • ${s ? `${s.Kelas_Kelompok} (${s.Mapel})` : 'Sesi Belajar'} [${a.Status_Absen}]`,
         qty: '1x',
@@ -610,7 +665,7 @@ function buildNotaHTML(b, ym) {
 
 function openNotaModal(idMurid) {
   const ym = STATE.filters.bulan || toYMD(new Date()).slice(0, 7);
-  const b = calculateStudentBills(ym).find(x => sameId(x.murid.ID_Murid, idMurid));
+  const b = calculateStudentBills(ym).find(x => adminSameId(x.murid.ID_Murid, idMurid));
   if (!b) return;
   window.__activeNota = { b, ym };
 
@@ -637,10 +692,10 @@ async function exportActiveNotaPNG() {
   try {
     showLoading(true, 'Menyiapkan gambar nota...');
     const canvas = await renderOffscreenToCanvas(buildNotaHTML(act.b, act.ym), 780);
-    const a = document.createElement('a');
-    a.href = canvas.toDataURL('image/png');
-    a.download = `Nota_${sanitizeFilename(act.b.murid.Nama, 'Murid')}_${act.ym}.png`;
-    a.click();
+    downloadAdminDataUrl(
+      canvas.toDataURL('image/png'),
+      `Nota_${sanitizeFilename(act.b.murid.Nama, 'Murid')}_${act.ym}.png`
+    );
     showToast('Gambar nota PNG diunduh!');
   } catch (e) {
     showToast(e.message, 'error');
@@ -696,7 +751,7 @@ function buildTagihanWAText(b, ym) {
 
 function sendTagihanWA(idMurid) {
   const ym = STATE.filters.bulan || toYMD(new Date()).slice(0, 7);
-  const b = calculateStudentBills(ym).find(x => sameId(x.murid.ID_Murid, idMurid));
+  const b = calculateStudentBills(ym).find(x => adminSameId(x.murid.ID_Murid, idMurid));
   if (!b) return;
   const msg = buildTagihanWAText(b, ym);
   const waNum = formatWaNumber(b.murid.No_WA);
@@ -808,7 +863,7 @@ function renderFeeHTML() {
         ${isAdmin ? `
           <select onchange="STATE.filters.feePengajar=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
             <option value="">Semua Pengajar</option>
-            ${(STATE.data?.Pengajar || []).map(p => `<option value="${esc(p.ID_Pengajar)}" ${sameId(STATE.filters.feePengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
+            ${(STATE.data?.Pengajar || []).map(p => `<option value="${esc(p.ID_Pengajar)}" ${adminSameId(STATE.filters.feePengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
           </select>
         ` : ''}
         <div class="flex rounded-xl border border-slate-300 overflow-hidden text-xs font-bold">
@@ -904,11 +959,11 @@ function renderFeeHTML() {
 }
 
 function openSessionFeeOverrideModal(idSesi) {
-  const sesi = (STATE.data?.Jadwal_Sesi || []).find(s => sameId(s.ID_Sesi, idSesi));
+  const sesi = (STATE.data?.Jadwal_Sesi || []).find(s => adminSameId(s.ID_Sesi, idSesi));
   if (!sesi) return;
-  const sesiKey = idKey(sesi.ID_Sesi);
+  const sesiKey = adminIdKey(sesi.ID_Sesi);
   const overrides = getSessionFeeOverridesMap();
-  const matchedOvKey = Object.keys(overrides).find(k => sameId(k, sesiKey));
+  const matchedOvKey = Object.keys(overrides).find(k => adminSameId(k, sesiKey));
   const ov = matchedOvKey ? overrides[matchedOvKey] : {};
   const calc = calculateSessionFee(sesi);
 
@@ -964,7 +1019,7 @@ function openSessionFeeOverrideModal(idSesi) {
 async function clearSessionFeeOverride(idSesi) {
   const map = pruneSessionFeeOverridesMap(getSessionFeeOverridesMap());
   Object.keys(map).forEach(k => {
-    if (sameId(k, idSesi)) delete map[k];
+    if (adminSameId(k, idSesi)) delete map[k];
   });
   const ok = await saveSettingKeys({ Session_Fee_Overrides: JSON.stringify(map) }, 'Fee sesi dikembalikan ke perhitungan otomatis.');
   if (ok) closeModal();
@@ -972,10 +1027,10 @@ async function clearSessionFeeOverride(idSesi) {
 
 function openManualFeeModal(idPengajar, rowId = '') {
   const ym = STATE.filters.bulan || toYMD(new Date()).slice(0, 7);
-  const pgj = (STATE.data?.Pengajar || []).find(p => sameId(p.ID_Pengajar, idPengajar));
+  const pgj = (STATE.data?.Pengajar || []).find(p => adminSameId(p.ID_Pengajar, idPengajar));
   const canonicalPgjId = pgj ? pgj.ID_Pengajar : idPengajar;
   const list = getManualFeeRows();
-  const ex = rowId ? list.find(r => sameId(r.id, rowId)) : null;
+  const ex = rowId ? list.find(r => adminSameId(r.id, rowId)) : null;
   const r = ex || { id: '', bulan: ym, idPengajar: canonicalPgjId, kelas: '', mapel: '', jmlSiswa: '', jmlPertemuan: 1, fee: 50000 };
 
   openModal(`
@@ -1033,7 +1088,7 @@ function openManualFeeModal(idPengajar, rowId = '') {
         fee: Math.max(0, Number(fd.fee || 0))
       };
       if (!obj.kelas) return showToast('Kelas / keterangan wajib diisi.', 'warning');
-      const idx = next.findIndex(x => sameId(x.id, obj.id));
+      const idx = next.findIndex(x => adminSameId(x.id, obj.id));
       if (idx >= 0) next[idx] = obj;
       else next.push(obj);
       const ok = await saveSettingKeys({ Manual_Fee_Rows: JSON.stringify(next) }, 'Baris fee manual disimpan!');
@@ -1044,7 +1099,7 @@ function openManualFeeModal(idPengajar, rowId = '') {
 
 function deleteManualFeeRow(rowId) {
   openConfirmModal('Hapus Baris Manual?', 'Baris fee manual ini akan dihapus dari rekap bulan ini.', async () => {
-    const next = pruneManualFeeRowsList(getManualFeeRows().filter(x => !sameId(x.id, rowId)));
+    const next = pruneManualFeeRowsList(getManualFeeRows().filter(x => !adminSameId(x.id, rowId)));
     await saveSettingKeys({ Manual_Fee_Rows: JSON.stringify(next) }, 'Baris fee manual dihapus.');
   });
 }
@@ -1056,10 +1111,10 @@ async function exportTeacherFeePNG(idPengajar) {
   try {
     showLoading(true, 'Menyiapkan gambar fee...');
     const canvas = await renderOffscreenToCanvas(buildPlatinumFeeCardHTML(item, ym, { forExport: true }), 820);
-    const a = document.createElement('a');
-    a.href = canvas.toDataURL('image/png');
-    a.download = `Fee_${sanitizeFilename(item.pengajar.Nama, 'Pengajar')}_${ym}.png`;
-    a.click();
+    downloadAdminDataUrl(
+      canvas.toDataURL('image/png'),
+      `Fee_${sanitizeFilename(item.pengajar.Nama, 'Pengajar')}_${ym}.png`
+    );
     showToast('Gambar rekap fee diunduh!');
   } catch (e) { showToast(e.message, 'error'); }
   finally { showLoading(false); }
@@ -1093,7 +1148,7 @@ function copyTeacherFeeWA(idPengajar) {
 
 /**
  * =========================================================================
- * 4. DATA MURID (AUTO TARIF PROGRAM + CHECKLIST MULTI-KELOMPOK)
+ * 4. DATA MURID (AUTO TARIF PROGRAM + CHECKLIST MULTI-KELOMPOK & MAPEL)
  * =========================================================================
  */
 function getFilteredMuridList() {
@@ -1134,7 +1189,10 @@ function renderMuridListHTML(list) {
               <div class="flex flex-wrap gap-1 pt-0.5">
                 <span class="px-1.5 py-0.5 rounded text-[10px] font-bold text-white" style="background:${esc(prg?.color || '#475569')}">${esc(m.Program || '-')}</span>
                 ${grps.length
-                  ? grps.map(g => `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${g.Status === 'Nonaktif' ? 'bg-slate-100 text-slate-500 border border-slate-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-100'}">${esc(g.Nama_Kelompok)}${g.Status === 'Nonaktif' ? ' (Nonaktif)' : ''}</span>`).join('')
+                  ? grps.map(g => {
+                      const mp = getAdminStudentMapelInKelompok(g, m.ID_Murid);
+                      return `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${g.Status === 'Nonaktif' ? 'bg-slate-100 text-slate-500 border border-slate-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-100'}">${esc(g.Nama_Kelompok)}${mp ? ` (${esc(mp)})` : ''}${g.Status === 'Nonaktif' ? ' [Nonaktif]' : ''}</span>`;
+                    }).join('')
                   : `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-amber-800">Belum masuk kelompok</span>`}
               </div>
 
@@ -1217,10 +1275,19 @@ function syncMuridProgramDefaults(progName) {
   }
 }
 
+function toggleMuridKelompokMapel(cb) {
+  const row = cb.closest('[data-murid-klp-row]');
+  const inp = row ? row.querySelector('input[data-murid-mapel-klp]') : null;
+  if (inp) {
+    inp.disabled = !cb.checked;
+    inp.classList.toggle('hidden', !cb.checked);
+  }
+}
+
 function openMuridModal(id = '') {
   const programs = getProgramConfigList();
   const defPrg = programs[0] || { name: 'Reguler SD', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 35000 };
-  const ex = id ? (STATE.data?.Murid || []).find(m => sameId(m.ID_Murid, id)) : null;
+  const ex = id ? (STATE.data?.Murid || []).find(m => adminSameId(m.ID_Murid, id)) : null;
   const m = ex || {
     ID_Murid: '', Nama: '', Jenjang: '', Kelas_Kelompok: '', Program: defPrg.name,
     Tipe_Kelas: defPrg.defaultTipe || 'Offline', Skema_Biaya: defPrg.defaultSkema || 'Per Pertemuan',
@@ -1229,9 +1296,13 @@ function openMuridModal(id = '') {
   };
 
   const initialMemberGroups = ex ? getKelompokOfMurid(ex.ID_Murid) : [];
-  const memberSet = new Set(initialMemberGroups.map(k => idKey(k.ID_Kelompok)));
+  const memberSet = new Set(initialMemberGroups.map(k => adminIdKey(k.ID_Kelompok)));
   const initialGroupNamesNorm = new Set(initialMemberGroups.map(k => normKey(k.Nama_Kelompok)));
-  const allKelompok = getKelompokList().filter(k => k.Status !== 'Nonaktif' || memberSet.has(idKey(k.ID_Kelompok)));
+  const allKelompok = getKelompokList()
+    .filter(k => k.Status !== 'Nonaktif' || memberSet.has(adminIdKey(k.ID_Kelompok)))
+    .sort((a, b) => typeof compareClassName === 'function'
+      ? compareClassName(a.Nama_Kelompok, b.Nama_Kelompok)
+      : String(a.Nama_Kelompok).localeCompare(String(b.Nama_Kelompok), 'id', { numeric: true }));
   const statusOptions = Array.from(new Set(['Aktif', 'Nonaktif', m.Status].filter(Boolean)));
 
   openModal(`
@@ -1282,19 +1353,30 @@ function openMuridModal(id = '') {
         <div class="sm:col-span-2 p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200 space-y-2">
           <div>
             <p class="text-xs font-extrabold text-indigo-900">Kelompok Belajar (Bisa Centang Lebih dari 1)</p>
-            <p class="text-[11px] text-indigo-700">Contoh: centang <b>6 SD A</b> sekaligus <b>TKA SD</b> agar murid otomatis muncul di absensi kedua kelas.</p>
+            <p class="text-[11px] text-indigo-700">Centang kelompok lalu opsional isi mapel khusus jika siswa tidak mengikuti semua mapel di kelompok tersebut (pisahkan dengan koma).</p>
           </div>
           ${allKelompok.length === 0 ? `<p class="text-xs text-slate-500">Belum ada kelompok belajar. Buat dulu di menu Kelompok Belajar.</p>` : `
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
-              ${allKelompok.map(k => `
-                <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-indigo-100 hover:border-indigo-300 cursor-pointer text-xs">
-                  <input type="checkbox" name="kelompok_cb" value="${esc(k.ID_Kelompok)}" ${memberSet.has(idKey(k.ID_Kelompok)) ? 'checked' : ''} class="w-4 h-4 rounded accent-[var(--brand)] shrink-0" />
-                  <span class="min-w-0">
-                    <span class="font-bold text-slate-900 block truncate">${esc(k.Nama_Kelompok)}${k.Status === 'Nonaktif' ? ' <span class="text-slate-400 font-normal">(Nonaktif)</span>' : ''}</span>
-                    <span class="text-[10px] text-slate-500">${esc(k.Program)}${k.Skema_Biaya_Kelompok && k.Skema_Biaya_Kelompok !== 'Ikut Murid' ? ` • ${esc(k.Skema_Biaya_Kelompok)}` : ''}</span>
-                  </span>
-                </label>
-              `).join('')}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+              ${allKelompok.map(k => {
+                const kId = adminIdKey(k.ID_Kelompok);
+                const isChecked = memberSet.has(kId);
+                const curMapel = ex ? getAdminStudentMapelInKelompok(k, ex.ID_Murid) : '';
+                return `
+                  <div data-murid-klp-row class="p-2 rounded-lg bg-white border border-indigo-100 hover:border-indigo-300 text-xs">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" name="kelompok_cb" value="${esc(kId)}" ${isChecked ? 'checked' : ''}
+                        onchange="toggleMuridKelompokMapel(this)"
+                        class="w-4 h-4 rounded accent-[var(--brand)] shrink-0" />
+                      <span class="min-w-0">
+                        <span class="font-bold text-slate-900 block truncate">${esc(k.Nama_Kelompok)}${k.Status === 'Nonaktif' ? ' <span class="text-slate-400 font-normal">(Nonaktif)</span>' : ''}</span>
+                        <span class="text-[10px] text-slate-500">${esc(k.Program)}${k.Skema_Biaya_Kelompok && k.Skema_Biaya_Kelompok !== 'Ikut Murid' ? ` • ${esc(k.Skema_Biaya_Kelompok)}` : ''}</span>
+                      </span>
+                    </label>
+                    <input type="text" data-murid-mapel-klp="${esc(kId)}" value="${esc(curMapel)}" placeholder="Mapel khusus (opsional, cth: MTK, IPA)" ${isChecked ? '' : 'disabled'}
+                      class="mt-1.5 w-full px-2 py-1 rounded-md border border-indigo-100 text-[11px] bg-slate-50 focus:bg-white ring-brand ${isChecked ? '' : 'hidden'}" />
+                  </div>
+                `;
+              }).join('')}
             </div>
           `}
         </div>
@@ -1334,7 +1416,14 @@ function openMuridModal(id = '') {
   document.getElementById('form-murid').onsubmit = async (e) => {
     e.preventDefault();
     await withFormLock(e.target, async () => {
-      const checkedIds = Array.from(e.target.querySelectorAll('input[name="kelompok_cb"]:checked')).map(el => el.value);
+      const checkedIds = Array.from(e.target.querySelectorAll('input[name="kelompok_cb"]:checked')).map(el => adminIdKey(el.value));
+      const mapelByKelompok = {};
+      checkedIds.forEach(cid => {
+        const inp = Array.from(e.target.querySelectorAll('input[data-murid-mapel-klp]'))
+          .find(el => adminSameId(el.dataset.muridMapelKlp, cid));
+        mapelByKelompok[cid] = parseMapelInputToList(inp?.value || '');
+      });
+
       const fd = Object.fromEntries(new FormData(e.target).entries());
       delete fd.kelompok_cb;
 
@@ -1369,6 +1458,7 @@ function openMuridModal(id = '') {
             idMurid: savedId,
             kelompokIds: checkedIds,
             primaryKelompokId: matchPrimary || checkedIds[0] || '',
+            mapelByKelompok,
             actor: STATE.user.Nama_Tampil
           }, { silent: true });
         }
@@ -1417,7 +1507,9 @@ function getFilteredKelompokList() {
     if (STATE.filters.kelompokProgram && normKey(k.Program) !== normKey(STATE.filters.kelompokProgram)) return false;
     if (!q) return true;
     return normKey(`${k.Nama_Kelompok} ${k.Program} ${k.Catatan || ''}`).includes(q);
-  }).sort((a, b) => String(a.Nama_Kelompok).localeCompare(String(b.Nama_Kelompok), 'id', { numeric: true }));
+  }).sort((a, b) => typeof compareClassName === 'function'
+    ? compareClassName(a.Nama_Kelompok, b.Nama_Kelompok)
+    : String(a.Nama_Kelompok).localeCompare(String(b.Nama_Kelompok), 'id', { numeric: true }));
 }
 
 function openSesiFromKelompokEl(el) {
@@ -1443,22 +1535,21 @@ function renderKelompokListHTML(list) {
   }
 
   const pgjMap = {};
-  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[idKey(p.ID_Pengajar)] = p; });
+  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[adminIdKey(p.ID_Pengajar)] = p; });
   const rngMap = {};
-  (STATE.data?.Ruangan || []).forEach(r => { rngMap[idKey(r.ID_Ruangan)] = r; });
+  (STATE.data?.Ruangan || []).forEach(r => { rngMap[adminIdKey(r.ID_Ruangan)] = r; });
   const muridMap = {};
-  (STATE.data?.Murid || []).forEach(m => { muridMap[idKey(m.ID_Murid)] = m; });
+  (STATE.data?.Murid || []).forEach(m => { muridMap[adminIdKey(m.ID_Murid)] = m; });
 
   return `
     <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
       ${list.map(k => {
         const prg = getProgramByName(k.Program);
-        const pgj = pgjMap[idKey(k.Default_Pengajar)];
-        const rng = rngMap[idKey(k.Default_Ruangan)];
-        const memberIds = parseIdList(k.Anggota_IDs).map(idKey).filter(id => muridMap[id]);
-        const mapelMap = parseMapelAnggota(k.Mapel_Anggota);
+        const pgj = pgjMap[adminIdKey(k.Default_Pengajar)];
+        const rng = rngMap[adminIdKey(k.Default_Ruangan)];
+        const memberIds = parseIdList(k.Anggota_IDs).map(adminIdKey).filter(id => muridMap[id]);
         const previewNames = memberIds.slice(0, 4).map(id => {
-          const mp = String(mapelMap[id] || '').trim();
+          const mp = getAdminStudentMapelInKelompok(k, id);
           return mp ? `${muridMap[id].Nama} (${mp})` : muridMap[id].Nama;
         });
         const feeText = k.Skema_Biaya_Kelompok === 'Paket Bulanan'
@@ -1577,11 +1668,10 @@ function openKelompokModal(id = '') {
     Anggota_IDs: '', Mapel_Anggota: '', Status: 'Aktif', Catatan: ''
   };
   const skemaKlp = k.Skema_Biaya_Kelompok || 'Ikut Murid';
-  const validMuridSet = new Set((STATE.data?.Murid || []).map(m => idKey(m.ID_Murid)).filter(Boolean));
-  const selectedIds = new Set(parseIdList(k.Anggota_IDs).map(idKey).filter(mid => validMuridSet.has(mid)));
-  const mapelMap = parseMapelAnggota(k.Mapel_Anggota);
+  const validMuridSet = new Set((STATE.data?.Murid || []).map(m => adminIdKey(m.ID_Murid)).filter(Boolean));
+  const selectedIds = new Set(parseIdList(k.Anggota_IDs).map(adminIdKey).filter(mid => validMuridSet.has(mid)));
   const activeMurids = (STATE.data?.Murid || [])
-    .filter(m => m.Status === 'Aktif' || selectedIds.has(idKey(m.ID_Murid)))
+    .filter(m => m.Status === 'Aktif' || selectedIds.has(adminIdKey(m.ID_Murid)))
     .sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
 
   openModal(`
@@ -1622,14 +1712,14 @@ function openKelompokModal(id = '') {
           <label class="block text-xs font-semibold text-slate-600 mb-1">Default Pengajar (untuk jadwal)</label>
           <select name="Default_Pengajar" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand">
             <option value="">-- Tidak Ada --</option>
-            ${(STATE.data?.Pengajar || []).map(p => `<option value="${esc(p.ID_Pengajar)}" ${sameId(k.Default_Pengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
+            ${(STATE.data?.Pengajar || []).map(p => `<option value="${esc(p.ID_Pengajar)}" ${adminSameId(k.Default_Pengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
           </select>
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Default Ruangan (untuk jadwal)</label>
           <select name="Default_Ruangan" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand">
             <option value="">-- Tidak Ada --</option>
-            ${(STATE.data?.Ruangan || []).map(r => `<option value="${esc(r.ID_Ruangan)}" ${sameId(k.Default_Ruangan, r.ID_Ruangan) ? 'selected' : ''}>${esc(r.Nama_Ruang)}</option>`).join('')}
+            ${(STATE.data?.Ruangan || []).map(r => `<option value="${esc(r.ID_Ruangan)}" ${adminSameId(k.Default_Ruangan, r.ID_Ruangan) ? 'selected' : ''}>${esc(r.Nama_Ruang)}</option>`).join('')}
           </select>
         </div>
 
@@ -1652,16 +1742,16 @@ function openKelompokModal(id = '') {
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <label class="text-xs font-extrabold text-slate-800 block">Pilih Anggota Murid (<span id="klp-selected-count">${selectedIds.size}</span> dipilih)</label>
-              <p class="text-[10px] text-slate-500">Opsional: isi mapel khusus per murid jika anggota kelompok mengambil mapel berbeda.</p>
+              <p class="text-[10px] text-slate-500">Opsional: isi mapel khusus per murid jika anggota kelompok mengambil mapel berbeda (pisahkan koma).</p>
             </div>
             <input type="text" placeholder="Cari murid..." oninput="filterKelompokMemberList(this.value)" class="px-2.5 py-1 rounded-lg border border-slate-300 text-xs bg-white" />
           </div>
           ${activeMurids.length === 0 ? `<p class="text-xs text-slate-400">Belum ada murid aktif.</p>` : `
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-1">
               ${activeMurids.map(m => {
-                const mKey = idKey(m.ID_Murid);
+                const mKey = adminIdKey(m.ID_Murid);
                 const isChecked = selectedIds.has(mKey);
-                const curMapel = mapelMap[mKey] || '';
+                const curMapel = getAdminStudentMapelInKelompok(k, mKey);
                 return `
                   <div data-klp-member-row data-search="${esc(normKey(`${m.Nama} ${m.Jenjang} ${m.Kelas_Kelompok} ${curMapel}`))}" class="p-2 rounded-lg bg-white border border-slate-200 hover:border-slate-300 text-xs">
                     <label class="flex items-center gap-2 cursor-pointer">
@@ -1701,13 +1791,13 @@ function openKelompokModal(id = '') {
   document.getElementById('form-kelompok').onsubmit = async (e) => {
     e.preventDefault();
     await withFormLock(e.target, async () => {
-      const checked = Array.from(e.target.querySelectorAll('input[name="anggota_cb"]:checked')).map(el => idKey(el.value));
+      const checked = Array.from(e.target.querySelectorAll('input[name="anggota_cb"]:checked')).map(el => adminIdKey(el.value));
       const mapelInputs = Array.from(e.target.querySelectorAll('input[data-mapel-for]'));
       const mapelObj = {};
       checked.forEach(mid => {
-        const inp = mapelInputs.find(el => sameId(el.dataset.mapelFor, mid));
-        const val = String(inp?.value || '').trim();
-        if (val) mapelObj[mid] = val;
+        const inp = mapelInputs.find(el => adminSameId(el.dataset.mapelFor, mid));
+        const list = parseMapelInputToList(inp?.value || '');
+        if (list.length > 0) mapelObj[mid] = list;
       });
 
       const fd = Object.fromEntries(new FormData(e.target).entries());
@@ -1717,7 +1807,7 @@ function openKelompokModal(id = '') {
       if (!fd.Nama_Kelompok) return showToast('Nama kelompok wajib diisi.', 'warning');
 
       const dupKlp = getKelompokList().find(x =>
-        normKey(x.Nama_Kelompok) === normKey(fd.Nama_Kelompok) && !sameId(x.ID_Kelompok, fd.ID_Kelompok)
+        normKey(x.Nama_Kelompok) === normKey(fd.Nama_Kelompok) && !adminSameId(x.ID_Kelompok, fd.ID_Kelompok)
       );
       if (dupKlp) {
         return showToast(`Nama kelompok "${fd.Nama_Kelompok}" sudah digunakan kelompok lain.`, 'warning');
@@ -1747,7 +1837,7 @@ function openKelompokModal(id = '') {
  */
 function openUserFromPengajarEl(el) {
   if (!el) return;
-  const p = (STATE.data?.Pengajar || []).find(x => sameId(x.ID_Pengajar, el.dataset.id));
+  const p = (STATE.data?.Pengajar || []).find(x => adminSameId(x.ID_Pengajar, el.dataset.id));
   if (!p) return;
   openUserModal('', { ID_Pengajar: p.ID_Pengajar, Nama_Tampil: p.Nama, Role: 'Pengajar' });
 }
@@ -1763,8 +1853,8 @@ function renderMasterHTML() {
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         ${(STATE.data?.Pengajar || []).map(p => {
-          const linkedUser = idKey(p.ID_Pengajar)
-            ? (STATE.data?.Users || []).find(u => sameId(u.ID_Pengajar, p.ID_Pengajar))
+          const linkedUser = adminIdKey(p.ID_Pengajar)
+            ? (STATE.data?.Users || []).find(u => adminSameId(u.ID_Pengajar, p.ID_Pengajar))
             : null;
           const isNonaktif = p.Status === 'Nonaktif';
           return `
@@ -1823,7 +1913,7 @@ function renderMasterHTML() {
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         ${(STATE.data?.Users || []).map(u => {
-          const linked = idKey(u.ID_Pengajar) ? (STATE.data?.Pengajar || []).find(p => sameId(p.ID_Pengajar, u.ID_Pengajar)) : null;
+          const linked = adminIdKey(u.ID_Pengajar) ? (STATE.data?.Pengajar || []).find(p => adminSameId(p.ID_Pengajar, u.ID_Pengajar)) : null;
           return `
             <div class="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between gap-3 shadow-xs">
               <div class="flex items-center gap-3 min-w-0">
@@ -1859,7 +1949,7 @@ function renderMasterHTML() {
 }
 
 function openPengajarModal(id = '') {
-  const ex = id ? (STATE.data?.Pengajar || []).find(p => sameId(p.ID_Pengajar, id)) : null;
+  const ex = id ? (STATE.data?.Pengajar || []).find(p => adminSameId(p.ID_Pengajar, id)) : null;
   const autoHex = getRecommendedTeacherColors('', 1)[0]?.hex || '#2563eb';
   const p = ex || { ID_Pengajar: '', Nama: '', Mapel_Utama: '', No_WA: '', Warna_Hex: autoHex, Status: 'Aktif' };
 
@@ -1928,7 +2018,7 @@ function openPengajarModal(id = '') {
 }
 
 function openRuanganModal(id = '') {
-  const ex = id ? (STATE.data?.Ruangan || []).find(r => sameId(r.ID_Ruangan, id)) : null;
+  const ex = id ? (STATE.data?.Ruangan || []).find(r => adminSameId(r.ID_Ruangan, id)) : null;
   const r = ex || { ID_Ruangan: '', Nama_Ruang: '', Kapasitas: 10, Tipe: 'Offline', Status: 'Aktif' };
 
   openModal(`
@@ -2019,7 +2109,7 @@ function syncUserColorSection() {
     return;
   }
 
-  const linked = pgjId ? (STATE.data?.Pengajar || []).find(x => sameId(x.ID_Pengajar, pgjId)) : null;
+  const linked = pgjId ? (STATE.data?.Pengajar || []).find(x => adminSameId(x.ID_Pengajar, pgjId)) : null;
   if (linked && role === 'Pengajar') {
     const curHex = linked.Warna_Hex || getRecommendedTeacherColors(linked.ID_Pengajar, 1)[0]?.hex || '#2563eb';
     box.classList.remove('hidden');
@@ -2035,12 +2125,12 @@ function syncUserColorSection() {
 function autoFillUserNameFromPengajar(idPengajar) {
   const f = document.getElementById('form-user');
   if (!f || !idPengajar || idPengajar === '__NEW__' || f.elements.Nama_Tampil.value.trim()) return;
-  const p = (STATE.data?.Pengajar || []).find(x => sameId(x.ID_Pengajar, idPengajar));
+  const p = (STATE.data?.Pengajar || []).find(x => adminSameId(x.ID_Pengajar, idPengajar));
   if (p) f.elements.Nama_Tampil.value = p.Nama;
 }
 
 function openUserModal(id = '', prefill = null) {
-  const ex = id ? (STATE.data?.Users || []).find(u => sameId(u.ID_User, id)) : null;
+  const ex = id ? (STATE.data?.Users || []).find(u => adminSameId(u.ID_User, id)) : null;
   const u = ex || {
     ID_User: '',
     Username: '',
@@ -2098,15 +2188,15 @@ function openUserModal(id = '', prefill = null) {
               <option value="">-- Tidak Ada --</option>
               <option value="__NEW__" ${!ex && !u.ID_Pengajar && u.Role === 'Pengajar' ? 'selected' : ''}>+ Buat Pengajar Baru Otomatis</option>
               ${(STATE.data?.Pengajar || []).map(p => {
-                const owner = usersList.find(x => sameId(x.ID_Pengajar, p.ID_Pengajar) && !sameId(x.ID_User, u.ID_User));
-                return `<option value="${esc(p.ID_Pengajar)}" ${sameId(u.ID_Pengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}${owner ? ` (tertaut @${esc(owner.Username)})` : ''}</option>`;
+                const owner = usersList.find(x => adminSameId(x.ID_Pengajar, p.ID_Pengajar) && !adminSameId(x.ID_User, u.ID_User));
+                return `<option value="${esc(p.ID_Pengajar)}" ${adminSameId(u.ID_Pengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}${owner ? ` (tertaut @${esc(owner.Username)})` : ''}</option>`;
               }).join('')}
             </select>
           </div>
         </div>
         <div id="user-color-section" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200"></div>
         <div class="flex items-center justify-between pt-3 border-t border-slate-100">
-          ${ex && !sameId(ex.ID_User, STATE.user?.ID_User) ? `<button type="button" data-sheet="Users" data-id="${esc(u.ID_User)}" data-label="Akun" onclick="deleteMasterRowFromEl(this)" class="text-xs font-bold text-rose-600">Hapus Akun</button>` : '<span></span>'}
+          ${ex && !adminSameId(ex.ID_User, STATE.user?.ID_User) ? `<button type="button" data-sheet="Users" data-id="${esc(u.ID_User)}" data-label="Akun" onclick="deleteMasterRowFromEl(this)" class="text-xs font-bold text-rose-600">Hapus Akun</button>` : '<span></span>'}
           <div class="flex gap-2">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
             <button type="submit" class="px-4 py-2 rounded-xl bg-brand hover-brand text-white text-xs font-bold">Simpan</button>
@@ -2154,7 +2244,7 @@ function openUserModal(id = '', prefill = null) {
         }
 
         const dupUname = (STATE.data?.Users || []).find(x =>
-          String(x.Username || '').trim().toLowerCase() === fd.Username.toLowerCase() && !sameId(x.ID_User, fd.ID_User)
+          String(x.Username || '').trim().toLowerCase() === fd.Username.toLowerCase() && !adminSameId(x.ID_User, fd.ID_User)
         );
         if (dupUname) {
           return showToast(`Username @${fd.Username} sudah digunakan akun lain.`, 'warning');
@@ -2164,7 +2254,7 @@ function openUserModal(id = '', prefill = null) {
           return showToast('Pilih pengajar atau pilih "+ Buat Pengajar Baru Otomatis".', 'warning');
         }
         const dupPgj = (STATE.data?.Users || []).find(x =>
-          fd.ID_Pengajar && fd.ID_Pengajar !== '__NEW__' && sameId(x.ID_Pengajar, fd.ID_Pengajar) && !sameId(x.ID_User, fd.ID_User)
+          fd.ID_Pengajar && fd.ID_Pengajar !== '__NEW__' && adminSameId(x.ID_Pengajar, fd.ID_Pengajar) && !adminSameId(x.ID_User, fd.ID_User)
         );
         if (dupPgj) {
           return showToast(`Pengajar tersebut sudah ditautkan ke akun @${dupPgj.Username}.`, 'warning');
@@ -2193,7 +2283,7 @@ function openUserModal(id = '', prefill = null) {
             form.dataset.createdPengajarId = linkedId;
           }
         } else if (fd.ID_Pengajar && fd.Role === 'Pengajar' && chosenColor) {
-          const linked = (STATE.data?.Pengajar || []).find(x => sameId(x.ID_Pengajar, fd.ID_Pengajar));
+          const linked = (STATE.data?.Pengajar || []).find(x => adminSameId(x.ID_Pengajar, fd.ID_Pengajar));
           if (linked && normalizeHex(linked.Warna_Hex) !== chosenColor) {
             await apiPost('upsertRow', {
               sheet: 'Pengajar',
@@ -2206,7 +2296,7 @@ function openUserModal(id = '', prefill = null) {
         await apiPost('upsertRow', { sheet: 'Users', data: fd, actor: STATE.user.Nama_Tampil });
         delete form.dataset.createdPengajarId;
         await refreshData({ silent: true });
-        if (sameId(fd.ID_User, STATE.user?.ID_User)) {
+        if (adminSameId(fd.ID_User, STATE.user?.ID_User)) {
           syncSelfSessionAfterRefresh();
         }
         closeModal();
@@ -2522,7 +2612,7 @@ function toggleProgramFeeFields() {
 
 function openProgramModal(id = '') {
   const list = getProgramConfigList();
-  const ex = id ? list.find(x => sameId(x.id, id)) : null;
+  const ex = id ? list.find(x => adminSameId(x.id, id)) : null;
   const defTiers = { '1': 20000, '2': 25000, '3': 30000, '4': 35000, '5': 40000, '6': 45000, '7': 50000, '8': 50000, '9+': 50000 };
   const p = ex || {
     id: '', name: '', color: '#2563eb', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan',
@@ -2625,7 +2715,7 @@ function openProgramModal(id = '') {
       if (!prgName) return showToast('Nama program wajib diisi.', 'warning');
 
       const curList = getProgramConfigList();
-      const dup = curList.find(x => normKey(x.name) === normKey(prgName) && (!ex || !sameId(x.id, ex.id)));
+      const dup = curList.find(x => normKey(x.name) === normKey(prgName) && (!ex || !adminSameId(x.id, ex.id)));
       if (dup) return showToast(`Program "${prgName}" sudah ada.`, 'warning');
 
       const tiers = {};
@@ -2644,7 +2734,7 @@ function openProgramModal(id = '') {
       };
 
       const next = [...curList];
-      const idx = next.findIndex(x => sameId(x.id, item.id));
+      const idx = next.findIndex(x => adminSameId(x.id, item.id));
       if (idx >= 0) next[idx] = item;
       else next.push(item);
 
@@ -2655,7 +2745,7 @@ function openProgramModal(id = '') {
 }
 
 function deleteProgramConfig(id) {
-  const cur = getProgramConfigList().find(x => sameId(x.id, id));
+  const cur = getProgramConfigList().find(x => adminSameId(x.id, id));
   const usedCount = cur
     ? (STATE.data?.Murid || []).filter(m => normKey(m.Program) === normKey(cur.name)).length
       + getKelompokList().filter(k => normKey(k.Program) === normKey(cur.name)).length
@@ -2665,7 +2755,7 @@ function deleteProgramConfig(id) {
     : 'Program ini akan dihapus dari daftar pengaturan.';
 
   openConfirmModal('Hapus Program?', msg, async () => {
-    const next = getProgramConfigList().filter(x => !sameId(x.id, id));
+    const next = getProgramConfigList().filter(x => !adminSameId(x.id, id));
     await saveSettingKeys({ Program_Config: JSON.stringify(next) }, 'Program dihapus.');
   }, 'Ya, Hapus');
 }
@@ -2757,10 +2847,12 @@ function handleCleanOldSchedules() {
         const res = await apiPost('cleanOldSchedules', { actor: STATE.user.Nama_Tampil });
         await refreshData({ silent: true });
 
-        const rawOv = getSessionFeeOverridesMap();
-        const prunedOv = pruneSessionFeeOverridesMap(rawOv);
-        if (Object.keys(prunedOv).length !== Object.keys(rawOv).length) {
-          await saveSettingKeys({ Session_Fee_Overrides: JSON.stringify(prunedOv) }, '', { skipRender: true });
+        if (Number(res.removed || 0) > 0) {
+          const rawOv = getSessionFeeOverridesMap();
+          const prunedOv = pruneSessionFeeOverridesMap(rawOv, { allowEmptyPrune: true });
+          if (Object.keys(prunedOv).length !== Object.keys(rawOv).length) {
+            await saveSettingKeys({ Session_Fee_Overrides: JSON.stringify(prunedOv) }, '', { skipRender: true });
+          }
         }
 
         renderAppShell();
