@@ -1,6 +1,7 @@
 /**
  * =========================================================================
  * BIMBEL PLATINUM — CORE (CONFIG, STATE, HELPERS, API & ENGINE HITUNGAN)
+ * Versi Revisi Selaras Code.gs V2.2 & app-admin.js (Hardened)
  * =========================================================================
  */
 
@@ -56,6 +57,53 @@ const STORAGE_KEY_CACHE = 'bp_cache_v5';
 
 /**
  * =========================================================================
+ * HELPER ID & STORAGE AMAN
+ * =========================================================================
+ */
+function idKey(v) {
+  return String(v ?? '').trim();
+}
+
+function sameId(a, b) {
+  const ka = idKey(a);
+  return ka !== '' && ka === idKey(b);
+}
+
+function normYmdKey(v) {
+  if (v instanceof Date && !isNaN(v.getTime())) return toYMD(v);
+  return String(v ?? '').trim().slice(0, 10);
+}
+
+function safeStorageGet(key, fallback = '') {
+  try {
+    const val = localStorage.getItem(key);
+    return val === null ? fallback : val;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    localStorage.setItem(key, val);
+    return true;
+  } catch (e) {
+    console.warn('Gagal menyimpan ke localStorage:', key, e);
+    return false;
+  }
+}
+
+function safeStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * =========================================================================
  * DEFAULT KONFIGURASI PROGRAM & DASHBOARD
  * =========================================================================
  */
@@ -97,7 +145,10 @@ function getDashboardConfig() {
   try {
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!parsed || typeof parsed !== 'object') return def;
-    const widgets = Array.isArray(parsed.widgets) && parsed.widgets.length > 0 ? parsed.widgets : def.widgets;
+    const validWidgets = Array.isArray(parsed.widgets)
+      ? parsed.widgets.filter(w => w && typeof w === 'object' && w.id)
+      : [];
+    const widgets = validWidgets.length > 0 ? validWidgets : def.widgets;
     return { ...def, ...parsed, widgets };
   } catch (e) {
     return def;
@@ -118,7 +169,12 @@ function toYMD(d) {
 
 function parseYMD(str) {
   if (!str) return new Date();
-  const [y, m, d] = String(str).split('-').map(Number);
+  if (str instanceof Date && !isNaN(str.getTime())) {
+    return new Date(str.getFullYear(), str.getMonth(), str.getDate());
+  }
+  const clean = String(str).trim().slice(0, 10);
+  const [y, m, d] = clean.split('-').map(Number);
+  if (!y || isNaN(y)) return new Date();
   return new Date(y, (m || 1) - 1, d || 1);
 }
 
@@ -149,14 +205,14 @@ function formatFullDate(ymd) {
 
 function formatBulanNama(ym) {
   if (!ym || !String(ym).includes('-')) return ym || '';
-  const [y, m] = String(ym).split('-').map(Number);
-  return `${BULAN_FULL[(m || 1) - 1]} ${y}`;
+  const [y, m] = String(ym).trim().slice(0, 7).split('-').map(Number);
+  return `${BULAN_FULL[(m || 1) - 1] || ''} ${y || ''}`.trim();
 }
 
 function formatBulanSaja(ym) {
   if (!ym || !String(ym).includes('-')) return ym || '';
-  const [, m] = String(ym).split('-').map(Number);
-  return `${BULAN_FULL[(m || 1) - 1]}`;
+  const [, m] = String(ym).trim().slice(0, 7).split('-').map(Number);
+  return `${BULAN_FULL[(m || 1) - 1] || ''}`;
 }
 
 function buildWeekObj(mondayDate) {
@@ -174,7 +230,8 @@ function buildWeekObj(mondayDate) {
 }
 
 function getAvailableWeeks() {
-  const today = new Date();
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const currentMon = getMondayOf(today);
   const cutoff = addDays(today, -95);
   const weeks = [];
@@ -191,13 +248,20 @@ function getCurrentWeekObj() {
 }
 
 function isOlderThan90Days(ymd) {
-  if (!ymd) return false;
-  return parseYMD(ymd) < addDays(new Date(), -95);
+  const clean = normYmdKey(ymd);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return parseYMD(clean) < addDays(today, -95);
 }
 
 function esc(str) {
   return String(str === undefined || str === null ? '' : str)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function normKey(str) {
@@ -218,18 +282,20 @@ function serializeIdList(arr) {
   const seen = {};
   const out = [];
   (arr || []).forEach(s => {
-    const id = String(s || '').trim();
+    const id = String(s ?? '').trim();
     if (id && !seen[id]) { seen[id] = true; out.push(id); }
   });
   return out.join(', ');
 }
 
 function formatRp(num) {
-  return 'Rp' + Number(num || 0).toLocaleString('id-ID');
+  const n = Number(num || 0);
+  return (n < 0 ? '-' : '') + 'Rp' + Math.abs(n).toLocaleString('id-ID');
 }
 
 function formatRpDec(num) {
-  return 'Rp' + Number(num || 0).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const n = Number(num || 0);
+  return (n < 0 ? '-' : '') + 'Rp' + Math.abs(n).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function generateId(prefix) {
@@ -238,14 +304,15 @@ function generateId(prefix) {
 
 function timeToMin(t) {
   if (!t || !String(t).includes(':')) return -1;
-  const [h, m] = String(t).split(':').map(Number);
+  const [h, m] = String(t).trim().split(':').map(Number);
+  if (isNaN(h)) return -1;
   return (h * 60) + (m || 0);
 }
 
 function addMinutesToTime(hhmm, mins = 90) {
   const start = timeToMin(hhmm);
   if (start < 0) return hhmm || '16:00';
-  const total = Math.min(23 * 60 + 59, start + mins);
+  const total = Math.min(23 * 60 + 59, Math.max(0, start + mins));
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
@@ -258,6 +325,7 @@ function isOverlap(s1, e1, s2, e2) {
 function formatWaNumber(no) {
   let n = String(no || '').replace(/[^0-9]/g, '');
   if (n.startsWith('0')) n = '62' + n.slice(1);
+  else if (n.startsWith('8')) n = '62' + n;
   return n;
 }
 
@@ -288,19 +356,23 @@ function compareClassName(a, b) {
 
 // Format jam 24 Jam (default) atau 12 Jam (AM/PM)
 function getTimeFormat() {
-  if (STATE.filters.timeFormat) return STATE.filters.timeFormat;
-  const saved = STATE.data?.Setting?.Time_Format || localStorage.getItem('bp_time_format') || '24h';
+  const cur = String(STATE.filters.timeFormat || '').trim().toLowerCase();
+  if (cur === '12h' || cur === '24h') return cur;
+  const saved = String(STATE.data?.Setting?.Time_Format || safeStorageGet('bp_time_format', '24h')).trim().toLowerCase();
   return saved === '12h' ? '12h' : '24h';
 }
 
 function toggleTimeFormat() {
   const next = getTimeFormat() === '24h' ? '12h' : '24h';
   STATE.filters.timeFormat = next;
-  try { localStorage.setItem('bp_time_format', next); } catch (e) {}
+  safeStorageSet('bp_time_format', next);
   if (STATE.user?.Role === 'Admin' && STATE.data?.Setting) {
     STATE.data.Setting.Time_Format = next;
     saveDataToCache();
-    apiPost('saveSettings', { settings: { Time_Format: next }, actor: STATE.user.Nama_Tampil }, { silent: true }).catch(() => {});
+    apiPost('saveSettings', { settings: { Time_Format: next }, actor: STATE.user.Nama_Tampil }, { silent: true })
+      .catch(err => {
+        if (!err?.authExpired) showToast('Format jam tersimpan lokal, gagal sinkron ke server.', 'warning');
+      });
   }
   if (STATE.isPublicMode && typeof renderPublicSchedulePage === 'function') renderPublicSchedulePage();
   else if (typeof renderCurrentTab === 'function') renderCurrentTab();
@@ -331,9 +403,9 @@ function isSundayVisible() {
     return Boolean(STATE.filters.showSunday);
   }
   const settingVal = STATE.data?.Setting?.Show_Sunday;
-  if (settingVal === 'true') return true;
-  if (settingVal === 'false') return false;
-  return localStorage.getItem('bp_show_sunday') === 'true';
+  if (settingVal === true || String(settingVal).trim().toLowerCase() === 'true') return true;
+  if (settingVal === false || String(settingVal).trim().toLowerCase() === 'false') return false;
+  return safeStorageGet('bp_show_sunday') === 'true';
 }
 
 function getVisibleHariList() {
@@ -343,14 +415,17 @@ function getVisibleHariList() {
 function toggleShowSunday() {
   const next = !isSundayVisible();
   STATE.filters.showSunday = next;
-  try { localStorage.setItem('bp_show_sunday', String(next)); } catch (e) {}
+  safeStorageSet('bp_show_sunday', String(next));
   if (!next && STATE.filters.mobileScheduleDay === 'Minggu') {
     STATE.filters.mobileScheduleDay = 'Senin';
   }
   if (STATE.user?.Role === 'Admin' && STATE.data?.Setting) {
     STATE.data.Setting.Show_Sunday = String(next);
     saveDataToCache();
-    apiPost('saveSettings', { settings: { Show_Sunday: String(next) }, actor: STATE.user.Nama_Tampil }, { silent: true }).catch(() => {});
+    apiPost('saveSettings', { settings: { Show_Sunday: String(next) }, actor: STATE.user.Nama_Tampil }, { silent: true })
+      .catch(err => {
+        if (!err?.authExpired) showToast('Opsi hari Minggu tersimpan lokal, gagal sinkron ke server.', 'warning');
+      });
   }
   if (STATE.isPublicMode && typeof renderPublicSchedulePage === 'function') renderPublicSchedulePage();
   else if (typeof renderCurrentTab === 'function') renderCurrentTab();
@@ -396,6 +471,7 @@ const STATE = {
     muridSearch: '',
     muridStatus: '',
     muridProgram: '',
+    muridIncomplete: false,
     kelompokSearch: '',
     kelompokProgram: '',
     kelompokStatus: '',
@@ -406,27 +482,65 @@ const STATE = {
 
 /**
  * =========================================================================
- * HELPER CACHE & OPTIMISTIC UI (SIMPAN INSTAN TANPA TUNGGU MODAL)
+ * HELPER SESSION, CACHE & OPTIMISTIC UI (SIMPAN INSTAN TANPA TUNGGU MODAL)
  * =========================================================================
  */
+function saveSessionToStorage() {
+  if (!STATE.user) return;
+  const safeUser = { ...STATE.user };
+  delete safeUser.Password;
+  delete safeUser.password;
+  safeStorageSet(STORAGE_KEY_SESSION, JSON.stringify(safeUser));
+}
+
+function syncSessionFromData() {
+  if (!STATE.user || !STATE.data) return false;
+  let changed = false;
+  const users = Array.isArray(STATE.data.Users) ? STATE.data.Users : [];
+  const matchedUser = users.find(u => sameId(u.ID_User, STATE.user.ID_User));
+  if (matchedUser) {
+    ['Username', 'Nama_Tampil', 'Role', 'ID_Pengajar', 'Foto_URL', 'Foto_File_ID', 'Foto_Data', 'Status'].forEach(f => {
+      if (matchedUser[f] !== undefined && matchedUser[f] !== STATE.user[f]) {
+        STATE.user[f] = matchedUser[f];
+        changed = true;
+      }
+    });
+  }
+  if (idKey(STATE.user.ID_Pengajar) && Array.isArray(STATE.data.Pengajar)) {
+    const p = STATE.data.Pengajar.find(x => sameId(x.ID_Pengajar, STATE.user.ID_Pengajar));
+    if (p) {
+      if ((!matchedUser || matchedUser.Foto_URL === undefined) && p.Foto_URL !== undefined && p.Foto_URL !== STATE.user.Foto_URL) {
+        STATE.user.Foto_URL = p.Foto_URL;
+        changed = true;
+      }
+      if ((!matchedUser || matchedUser.Foto_File_ID === undefined) && p.Foto_File_ID !== undefined && p.Foto_File_ID !== STATE.user.Foto_File_ID) {
+        STATE.user.Foto_File_ID = p.Foto_File_ID;
+        changed = true;
+      }
+    }
+  }
+  delete STATE.user.Password;
+  delete STATE.user.password;
+  if (changed) saveSessionToStorage();
+  return changed;
+}
+
 function saveDataToCache() {
   if (!STATE.user || !STATE.data) return;
-  try {
-    const now = new Date();
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    STATE.lastSyncTime = timeStr;
-    localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify({
-      userId: STATE.user.ID_User,
-      time: timeStr,
-      data: STATE.data
-    }));
-  } catch (e) {}
+  const now = new Date();
+  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  STATE.lastSyncTime = timeStr;
+  safeStorageSet(STORAGE_KEY_CACHE, JSON.stringify({
+    userId: STATE.user.ID_User,
+    time: timeStr,
+    data: STATE.data
+  }));
 }
 
 function upsertLocalRow(sheetName, pkField, rowObj) {
   if (!STATE.data) return;
   if (!Array.isArray(STATE.data[sheetName])) STATE.data[sheetName] = [];
-  const idx = STATE.data[sheetName].findIndex(r => String(r[pkField]) === String(rowObj[pkField]));
+  const idx = STATE.data[sheetName].findIndex(r => sameId(r[pkField], rowObj[pkField]));
   if (idx >= 0) STATE.data[sheetName][idx] = { ...STATE.data[sheetName][idx], ...rowObj };
   else STATE.data[sheetName].push(rowObj);
   saveDataToCache();
@@ -434,46 +548,49 @@ function upsertLocalRow(sheetName, pkField, rowObj) {
 
 function deleteLocalRow(sheetName, pkField, id) {
   if (!STATE.data || !Array.isArray(STATE.data[sheetName])) return;
-  STATE.data[sheetName] = STATE.data[sheetName].filter(r => String(r[pkField]) !== String(id));
+  STATE.data[sheetName] = STATE.data[sheetName].filter(r => !sameId(r[pkField], id));
   saveDataToCache();
 }
 
 function syncMuridKelompokLocal(idMurid, kelompokIds, primaryKelompokId = '', mapelByKelompok = null) {
   if (!STATE.data) return '';
-  const selectedSet = new Set((kelompokIds || []).map(String));
+  const selectedSet = new Set((kelompokIds || []).map(idKey).filter(Boolean));
+  const idStr = idKey(idMurid);
+  const primaryIdStr = idKey(primaryKelompokId);
   let primaryName = '';
 
   (STATE.data.Kelompok || []).forEach(k => {
     const members = parseIdList(k.Anggota_IDs);
-    const want = selectedSet.has(String(k.ID_Kelompok));
-    const has = members.includes(idMurid);
+    const kIdStr = idKey(k.ID_Kelompok);
+    const want = selectedSet.has(kIdStr);
+    const has = members.includes(idStr);
 
     if (want && !primaryName) primaryName = k.Nama_Kelompok;
-    if (want && k.ID_Kelompok === primaryKelompokId) primaryName = k.Nama_Kelompok;
+    if (want && primaryIdStr && kIdStr === primaryIdStr) primaryName = k.Nama_Kelompok;
 
     if (want && !has) {
-      members.push(idMurid);
+      members.push(idStr);
       k.Anggota_IDs = serializeIdList(members);
     } else if (!want && has) {
-      k.Anggota_IDs = serializeIdList(members.filter(x => x !== idMurid));
+      k.Anggota_IDs = serializeIdList(members.filter(x => x !== idStr));
     }
 
     if (mapelByKelompok && typeof mapelByKelompok === 'object') {
       const mp = parseKelompokMapelMap(k);
-      const val = String(mapelByKelompok[k.ID_Kelompok] || '').trim();
-      if (want && val) mp[idMurid] = val;
-      else delete mp[idMurid];
+      const val = String(mapelByKelompok[kIdStr] ?? mapelByKelompok[k.ID_Kelompok] ?? '').trim();
+      if (want && val) mp[idStr] = val;
+      else delete mp[idStr];
       k.Mapel_Anggota = Object.keys(mp).length ? JSON.stringify(mp) : '';
     } else if (!want && k.Mapel_Anggota) {
       const mp = parseKelompokMapelMap(k);
-      if (mp[idMurid] !== undefined) {
-        delete mp[idMurid];
+      if (mp[idStr] !== undefined) {
+        delete mp[idStr];
         k.Mapel_Anggota = Object.keys(mp).length ? JSON.stringify(mp) : '';
       }
     }
   });
 
-  const m = (STATE.data.Murid || []).find(x => x.ID_Murid === idMurid);
+  const m = (STATE.data.Murid || []).find(x => sameId(x.ID_Murid, idStr));
   if (m) m.Kelas_Kelompok = primaryName;
   saveDataToCache();
   return primaryName;
@@ -508,7 +625,7 @@ function getSessionFeeOverridesMap() {
   if (raw) {
     try {
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (parsed && typeof parsed === 'object') return parsed;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
     } catch (e) {}
   }
   return {};
@@ -530,8 +647,8 @@ function getKelompokList() {
 }
 
 function getKelompokById(id) {
-  if (!id) return null;
-  return getKelompokList().find(k => k.ID_Kelompok === id) || null;
+  if (!idKey(id)) return null;
+  return getKelompokList().find(k => sameId(k.ID_Kelompok, id)) || null;
 }
 
 function getKelompokByName(name) {
@@ -542,7 +659,7 @@ function getKelompokByName(name) {
 
 function resolveKelompok(obj) {
   if (!obj) return null;
-  if (obj.ID_Kelompok) {
+  if (idKey(obj.ID_Kelompok)) {
     const byId = getKelompokById(obj.ID_Kelompok);
     if (byId) return byId;
   }
@@ -550,8 +667,9 @@ function resolveKelompok(obj) {
 }
 
 function getKelompokOfMurid(idMurid) {
-  if (!idMurid) return [];
-  return getKelompokList().filter(k => parseIdList(k.Anggota_IDs).includes(idMurid));
+  const idStr = idKey(idMurid);
+  if (!idStr) return [];
+  return getKelompokList().filter(k => parseIdList(k.Anggota_IDs).includes(idStr));
 }
 
 // Pencocokan fleksibel singkatan mapel (Mat = Matematika, Big = B. Inggris, Fis = Fisika, dst)
@@ -578,11 +696,21 @@ const MAPEL_ALIAS_GROUPS = [
   ['pm', 'penalaran matematika']
 ];
 
+function escapeRegExp(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasMapelPhrase(text, phrase) {
+  if (!text || !phrase) return false;
+  const rx = new RegExp(`(?:^|\\s)${escapeRegExp(phrase)}(?:$|\\s)`);
+  return rx.test(text);
+}
+
 function parseKelompokMapelMap(klp) {
   if (!klp || !klp.Mapel_Anggota) return {};
   try {
     const obj = typeof klp.Mapel_Anggota === 'string' ? JSON.parse(klp.Mapel_Anggota) : klp.Mapel_Anggota;
-    return obj && typeof obj === 'object' ? obj : {};
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
   } catch (e) {
     return {};
   }
@@ -590,7 +718,11 @@ function parseKelompokMapelMap(klp) {
 
 function getStudentMapelInKelompok(klp, idMurid) {
   const mp = parseKelompokMapelMap(klp);
-  return String(mp[idMurid] || '').trim();
+  const key = idKey(idMurid);
+  if (!key) return '';
+  if (mp[key] !== undefined) return String(mp[key] || '').trim();
+  const matchedKey = Object.keys(mp).find(k => sameId(k, key));
+  return matchedKey ? String(mp[matchedKey] || '').trim() : '';
 }
 
 function normMapelToken(str) {
@@ -601,10 +733,10 @@ function matchSingleMapel(allowedToken, sesiMapelNorm) {
   const a = normMapelToken(allowedToken);
   if (!a || !sesiMapelNorm) return false;
   if (a === sesiMapelNorm) return true;
-  if (a.length >= 3 && (sesiMapelNorm.includes(a) || a.includes(sesiMapelNorm))) return true;
+  if (a.length >= 3 && (hasMapelPhrase(sesiMapelNorm, a) || hasMapelPhrase(a, sesiMapelNorm))) return true;
   for (const grp of MAPEL_ALIAS_GROUPS) {
-    const aIn = grp.some(g => a === g || (g.length >= 3 && a.includes(g)));
-    const sIn = grp.some(g => sesiMapelNorm === g || (g.length >= 3 && sesiMapelNorm.includes(g)));
+    const aIn = grp.some(g => a === g || (g.length >= 3 && hasMapelPhrase(a, g)));
+    const sIn = grp.some(g => sesiMapelNorm === g || (g.length >= 3 && hasMapelPhrase(sesiMapelNorm, g)));
     if (aIn && sIn) return true;
   }
   return false;
@@ -629,7 +761,7 @@ function getMembersOfKelompok(kelompokOrSesi, { ignoreMapelFilter = false } = {}
 
   if (klp) {
     const idSet = new Set(parseIdList(klp.Anggota_IDs));
-    return murids.filter(m => idSet.has(m.ID_Murid) && (!sesiMapel || studentTakesMapel(klp, m.ID_Murid, sesiMapel)));
+    return murids.filter(m => idSet.has(idKey(m.ID_Murid)) && (!sesiMapel || studentTakesMapel(klp, m.ID_Murid, sesiMapel)));
   }
 
   const key = normKey(kelompokOrSesi?.Kelas_Kelompok || kelompokOrSesi?.Nama_Kelompok || '');
@@ -642,9 +774,19 @@ function getMembersOfKelompok(kelompokOrSesi, { ignoreMapelFilter = false } = {}
  * HELPER WARNA TEMA, FAVICON & REKOMENDASI WARNA PENGAJAR
  * =========================================================================
  */
+function normalizeHex(hex) {
+  let c = String(hex || '').trim().toLowerCase().replace('#', '');
+  if (c.length === 3) c = c.split('').map(ch => ch + ch).join('');
+  return /^[0-9a-f]{6}$/.test(c) ? '#' + c : '#2563eb';
+}
+
 function hexToRgb(hex) {
-  const c = String(hex || '#1d4ed8').replace('#', '');
-  return { r: parseInt(c.substr(0, 2), 16) || 29, g: parseInt(c.substr(2, 2), 16) || 78, b: parseInt(c.substr(4, 2), 16) || 216 };
+  const c = normalizeHex(hex).replace('#', '');
+  return {
+    r: parseInt(c.substr(0, 2), 16),
+    g: parseInt(c.substr(2, 2), 16),
+    b: parseInt(c.substr(4, 2), 16)
+  };
 }
 
 function shadeHex(hex, percent) {
@@ -655,12 +797,6 @@ function shadeHex(hex, percent) {
   const G = Math.round((t - g) * p) + g;
   const B = Math.round((t - b) * p) + b;
   return '#' + [R, G, B].map(x => x.toString(16).padStart(2, '0')).join('');
-}
-
-function normalizeHex(hex) {
-  let c = String(hex || '').trim().toLowerCase().replace('#', '');
-  if (c.length === 3) c = c.split('').map(ch => ch + ch).join('');
-  return /^[0-9a-f]{6}$/.test(c) ? '#' + c : '#2563eb';
 }
 
 function hslToHex(h, s, l) {
@@ -697,19 +833,23 @@ function updateAppFavicon() {
   const s = STATE.data?.Setting || {};
   const src = s.Logo_Data || s.Logo_URL || (s.Logo_File_ID ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(s.Logo_File_ID)}&sz=w128` : '');
   if (src) {
-    link.type = src.startsWith('data:image/jpeg') ? 'image/jpeg' : 'image/png';
+    if (src.startsWith('data:image/jpeg')) link.type = 'image/jpeg';
+    else if (src.startsWith('data:image/webp')) link.type = 'image/webp';
+    else if (src.startsWith('data:image/svg+xml')) link.type = 'image/svg+xml';
+    else if (src.startsWith('data:image/png')) link.type = 'image/png';
+    else link.removeAttribute('type');
     link.href = src;
     return;
   }
   const color = encodeURIComponent(s.Theme_Color || '#1d4ed8');
-  const nama = s.Nama_Bimbel || 'Bimbel Platinum';
+  const nama = String(s.Nama_Bimbel || 'Bimbel Platinum').trim();
   const initials = encodeURIComponent(nama.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || 'BP');
   link.type = 'image/svg+xml';
   link.href = `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='${color}'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='800' font-size='26'%3E${initials}%3C/text%3E%3C/svg%3E`;
 }
 
 function applyTheme(hex) {
-  const brand = hex && hex.startsWith('#') ? hex : '#1d4ed8';
+  const brand = hex && String(hex).startsWith('#') ? normalizeHex(hex) : '#1d4ed8';
   const root = document.documentElement;
   root.style.setProperty('--brand', brand);
   root.style.setProperty('--brand-dark', shadeHex(brand, -0.18));
@@ -719,13 +859,13 @@ function applyTheme(hex) {
 }
 
 function getContrastColor(hex) {
-  if (!hex || !hex.startsWith('#')) return '#0f172a';
+  if (!hex || !String(hex).startsWith('#')) return '#0f172a';
   const { r, g, b } = hexToRgb(hex);
   return (((r * 299) + (g * 587) + (b * 114)) / 1000) >= 135 ? '#0f172a' : '#ffffff';
 }
 
 function getRecommendedTeacherColors(excludePengajarId = '', count = 8) {
-  const others = (STATE.data?.Pengajar || []).filter(p => p.ID_Pengajar !== excludePengajarId && p.Warna_Hex);
+  const others = (STATE.data?.Pengajar || []).filter(p => !sameId(p.ID_Pengajar, excludePengajarId) && p.Warna_Hex);
   const usedSet = new Set(others.map(p => normalizeHex(p.Warna_Hex)));
 
   let pool = TEACHER_COLOR_PALETTE.filter(c => !usedSet.has(normalizeHex(c.hex)));
@@ -764,7 +904,7 @@ function getRecommendedTeacherColors(excludePengajarId = '', count = 8) {
 
 function findColorConflict(hex, excludePengajarId = '') {
   const norm = normalizeHex(hex);
-  const others = (STATE.data?.Pengajar || []).filter(p => p.ID_Pengajar !== excludePengajarId && p.Warna_Hex);
+  const others = (STATE.data?.Pengajar || []).filter(p => !sameId(p.ID_Pengajar, excludePengajarId) && p.Warna_Hex);
 
   const exact = others.find(p => normalizeHex(p.Warna_Hex) === norm);
   if (exact) return { level: 'error', msg: `Sudah dipakai oleh ${exact.Nama}.` };
@@ -787,29 +927,32 @@ function renderColorPickerBlock(prefix, currentHex, excludePengajarId = '', labe
   const cur = normalizeHex(currentHex);
   const recs = getRecommendedTeacherColors(excludePengajarId, 8);
   const fg = getContrastColor(cur);
+  const safePrefix = esc(prefix);
+  const safeExclude = esc(excludePengajarId);
 
   return `
     <div class="space-y-2">
       <label class="block text-xs font-semibold text-slate-600">${esc(label)}</label>
       <div class="flex items-center gap-2.5">
-        <input type="color" id="${prefix}-color-input" name="Warna_Hex" value="${cur}"
-          oninput="updateColorPickerUI('${prefix}', this.value, '${esc(excludePengajarId)}')"
+        <input type="color" id="${safePrefix}-color-input" name="Warna_Hex" value="${cur}"
+          data-prefix="${safePrefix}" data-exclude="${safeExclude}"
+          oninput="updateColorPickerUI(this.dataset.prefix, this.value, this.dataset.exclude)"
           class="w-12 h-10 p-1 rounded-xl border border-slate-300 cursor-pointer shrink-0" />
-        <div id="${prefix}-color-preview" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-center text-xs font-bold leading-tight"
+        <div id="${safePrefix}-color-preview" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-center text-xs font-bold leading-tight"
           style="background:${cur}; color:${fg};">
           Matematika • ${esc(formatTimeRange('14:30', '16:00'))} <span class="opacity-80 font-mono font-normal">(${cur})</span>
         </div>
       </div>
-      <div id="${prefix}-color-status" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg"></div>
+      <div id="${safePrefix}-color-status" class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg"></div>
       <div>
         <p class="text-[11px] font-semibold text-slate-500 mb-1.5">Rekomendasi belum dipakai (urutan paling kontras):</p>
         <div class="flex flex-wrap gap-1.5">
           ${recs.map((c, idx) => `
-            <button type="button" data-rec-swatch="${prefix}" data-hex="${c.hex}"
-              onclick="pickRecommendedColor('${prefix}', '${c.hex}', '${esc(excludePengajarId)}')"
-              title="${esc(c.name)} (${c.hex})${idx === 0 ? ' — Paling Kontras' : ''}"
+            <button type="button" data-rec-swatch="${safePrefix}" data-hex="${esc(c.hex)}" data-exclude="${safeExclude}"
+              onclick="pickRecommendedColor(this.dataset.recSwatch, this.dataset.hex, this.dataset.exclude)"
+              title="${esc(c.name)} (${esc(c.hex)})${idx === 0 ? ' — Paling Kontras' : ''}"
               class="w-8 h-8 rounded-lg border-2 transition flex items-center justify-center text-[10px] font-extrabold ${normalizeHex(c.hex) === cur ? 'border-slate-900 scale-110 shadow-sm' : 'border-white shadow-xs'}"
-              style="background:${c.hex}; color:${getContrastColor(c.hex)};">
+              style="background:${esc(c.hex)}; color:${getContrastColor(c.hex)};">
               ${idx === 0 ? '★' : ''}
             </button>
           `).join('')}
@@ -836,7 +979,8 @@ function updateColorPickerUI(prefix, hex, excludePengajarId = '') {
     prev.innerHTML = `Matematika • ${esc(formatTimeRange('14:30', '16:00'))} <span class="opacity-80 font-mono font-normal">(${cur})</span>`;
   }
 
-  document.querySelectorAll(`[data-rec-swatch="${prefix}"]`).forEach(btn => {
+  document.querySelectorAll('[data-rec-swatch]').forEach(btn => {
+    if (btn.dataset.recSwatch !== prefix) return;
     const active = normalizeHex(btn.dataset.hex) === cur;
     btn.classList.toggle('border-slate-900', active);
     btn.classList.toggle('scale-110', active);
@@ -864,33 +1008,76 @@ function updateColorPickerUI(prefix, hex, excludePengajarId = '') {
  * HELPER GAMBAR GOOGLE DRIVE (KOMPRESI, ANTI-CORS EXPORT, LOGO & AVATAR)
  * =========================================================================
  */
-function compressImageFile(file, { maxSize = 320, quality = 0.82, keepPng = false } = {}) {
+function compressImageFile(file, { maxSize = 320, quality = 0.82, keepPng = false, maxChars = undefined } = {}) {
   return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('File gambar tidak ditemukan.'));
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
     reader.onload = () => {
       const img = new Image();
       img.onerror = () => reject(new Error('File bukan gambar yang valid.'));
       img.onload = () => {
-        let w = img.width, h = img.height;
+        const origW = img.naturalWidth || img.width;
+        const origH = img.naturalHeight || img.height;
+        if (!origW || !origH) return reject(new Error('Dimensi gambar tidak valid.'));
+
+        let w = origW, h = origH;
         if (w > maxSize || h > maxSize) {
-          if (w >= h) { h = Math.round((h * maxSize) / w); w = maxSize; }
-          else { w = Math.round((w * maxSize) / h); h = maxSize; }
+          if (w >= h) { h = Math.max(1, Math.round((h * maxSize) / w)); w = maxSize; }
+          else { w = Math.max(1, Math.round((w * maxSize) / h)); h = maxSize; }
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = w; canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, w, h);
-        const isPng = keepPng && file.type === 'image/png';
+
+        const renderToDataUrl = (tw, th, mime, q, fillWhite) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, tw);
+          canvas.height = Math.max(1, th);
+          const ctx = canvas.getContext('2d');
+          if (fillWhite) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          return canvas.toDataURL(mime, mime === 'image/png' ? undefined : q);
+        };
+
+        const limitChars = maxChars !== undefined ? Number(maxChars) : (keepPng ? 45000 : 0);
+        const isPng = keepPng && (file.type === 'image/png' || /\.png$/i.test(file.name || ''));
         let mimeType = isPng ? 'image/png' : 'image/jpeg';
-        let dataUrl = canvas.toDataURL(mimeType, isPng ? undefined : quality);
-        // Jika PNG terlalu besar (> 45KB), kompres ulang ke JPEG agar muat di cache & sel Sheet
-        if (isPng && dataUrl.length > 45000) {
-          mimeType = 'image/jpeg';
-          dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        let dataUrl = renderToDataUrl(w, h, mimeType, quality, !isPng);
+
+        // Jika PNG melebihi batas sel Sheet, kecilkan dulu agar transparansi tetap terjaga
+        if (isPng && limitChars > 0 && dataUrl.length > limitChars) {
+          let tw = w, th = h;
+          for (let i = 0; i < 2 && dataUrl.length > limitChars; i++) {
+            const nextMax = Math.max(96, Math.round(Math.max(tw, th) * 0.72));
+            if (tw >= th) { th = Math.max(1, Math.round((th * nextMax) / tw)); tw = nextMax; }
+            else { tw = Math.max(1, Math.round((tw * nextMax) / th)); th = nextMax; }
+            dataUrl = renderToDataUrl(tw, th, 'image/png', undefined, false);
+          }
         }
-        const base64Data = dataUrl.split(',')[1];
-        resolve({ dataUrl, base64Data, mimeType, fileName: file.name || (mimeType === 'image/png' ? 'logo.png' : 'photo.jpg') });
+
+        // Jika masih terlalu besar (atau upload logo non-PNG seperti WebP), kompres ke JPEG berlatar putih
+        if (limitChars > 0 && dataUrl.length > limitChars) {
+          mimeType = 'image/jpeg';
+          let tw = w, th = h;
+          const qualities = [0.85, 0.72, 0.6, 0.5];
+          for (const q of qualities) {
+            dataUrl = renderToDataUrl(tw, th, 'image/jpeg', q, true);
+            if (dataUrl.length <= limitChars) break;
+          }
+          while (dataUrl.length > limitChars && Math.max(tw, th) > 96) {
+            tw = Math.max(1, Math.round(tw * 0.8));
+            th = Math.max(1, Math.round(th * 0.8));
+            dataUrl = renderToDataUrl(tw, th, 'image/jpeg', 0.6, true);
+          }
+        }
+
+        let fileName = file.name || (mimeType === 'image/png' ? 'logo.png' : 'photo.jpg');
+        if (mimeType === 'image/jpeg' && /\.(png|webp|gif)$/i.test(fileName)) {
+          fileName = fileName.replace(/\.(png|webp|gif)$/i, '.jpg');
+        }
+        const base64Data = dataUrl.split(',')[1] || '';
+        resolve({ dataUrl, base64Data, mimeType, fileName });
       };
       img.src = reader.result;
     };
@@ -902,6 +1089,7 @@ function handleDriveImgError(imgEl, fileId) {
   const step = Number(imgEl.dataset.retry || 0);
   if (fileId && step === 0) {
     imgEl.dataset.retry = '1';
+    imgEl.removeAttribute('crossorigin');
     imgEl.src = `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`;
     return;
   }
@@ -915,13 +1103,13 @@ function renderLogoHTML(sizeClass = 'w-10 h-10', roundedClass = 'rounded-xl') {
   const logoData = STATE.data?.Setting?.Logo_Data || '';
   const logoUrl = STATE.data?.Setting?.Logo_URL || '';
   const fileId = STATE.data?.Setting?.Logo_File_ID || '';
-  const nama = STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM';
-  const initials = nama.split(' ').map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || 'BP';
+  const nama = String(STATE.data?.Setting?.Nama_Bimbel || 'BIMBEL PLATINUM').trim();
+  const initials = nama.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || 'BP';
   const src = logoData || logoUrl || (fileId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w600` : '');
   if (src) {
     const isData = src.startsWith('data:');
     return `<div class="relative inline-flex ${sizeClass} shrink-0">
-      <img src="${esc(src)}" ${isData ? '' : 'referrerpolicy="no-referrer" crossorigin="anonymous"'} alt="Logo" data-retry="0" onerror="handleDriveImgError(this, '${esc(fileId)}')" class="${sizeClass} ${roundedClass} object-contain bg-white p-0.5 border border-slate-200 shadow-xs shrink-0" />
+      <img src="${esc(src)}" ${isData ? '' : 'referrerpolicy="no-referrer"'} alt="Logo" data-retry="0" data-file-id="${esc(fileId)}" onerror="handleDriveImgError(this, this.dataset.fileId)" class="${sizeClass} ${roundedClass} object-contain bg-white p-0.5 border border-slate-200 shadow-xs shrink-0" />
       <div style="display:none" class="${sizeClass} ${roundedClass} bg-brand text-white items-center justify-center font-extrabold shadow-xs shrink-0">${esc(initials)}</div>
     </div>`;
   }
@@ -930,14 +1118,16 @@ function renderLogoHTML(sizeClass = 'w-10 h-10', roundedClass = 'rounded-xl') {
 
 function renderAvatarHTML(userObj, sizeClass = 'w-9 h-9', textClass = 'text-xs') {
   const u = userObj || STATE.user || {};
+  const fotoData = u.Foto_Data || '';
   const fotoUrl = u.Foto_URL || '';
   const fileId = u.Foto_File_ID || '';
-  const name = u.Nama_Tampil || u.Nama || u.Username || 'U';
-  const initials = name.split(' ').map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || 'U';
-  const src = fotoUrl || (fileId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w400` : '');
+  const name = String(u.Nama_Tampil || u.Nama || u.Username || 'U').trim();
+  const initials = name.split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase() || 'U';
+  const src = fotoData || fotoUrl || (fileId ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w400` : '');
   if (src) {
+    const isData = src.startsWith('data:');
     return `<div class="relative inline-flex ${sizeClass} shrink-0">
-      <img src="${esc(src)}" referrerpolicy="no-referrer" alt="${esc(name)}" data-retry="0" onerror="handleDriveImgError(this, '${esc(fileId)}')" class="${sizeClass} rounded-full object-cover border border-white/40 shadow-xs shrink-0" />
+      <img src="${esc(src)}" ${isData ? '' : 'referrerpolicy="no-referrer"'} alt="${esc(name)}" data-retry="0" data-file-id="${esc(fileId)}" onerror="handleDriveImgError(this, this.dataset.fileId)" class="${sizeClass} rounded-full object-cover border border-white/40 shadow-xs shrink-0" />
       <div style="display:none" class="${sizeClass} rounded-full bg-brand text-white items-center justify-center font-bold ${textClass} shrink-0">${esc(initials)}</div>
     </div>`;
   }
@@ -952,7 +1142,8 @@ function renderAvatarHTML(userObj, sizeClass = 'w-9 h-9', textClass = 'text-xs')
 function showLoading(show, text = 'Menyinkronkan data...') {
   const el = document.getElementById('loading-overlay');
   if (!el) return;
-  document.getElementById('loading-text').textContent = text;
+  const txtEl = document.getElementById('loading-text');
+  if (txtEl) txtEl.textContent = text;
   el.classList.toggle('hidden', !show);
   el.classList.toggle('flex', show);
 }
@@ -968,13 +1159,14 @@ function showToast(msg, type = 'success') {
   };
   const toast = document.createElement('div');
   toast.className = `pointer-events-auto rounded-xl shadow-lg px-4 py-3 text-sm font-medium flex items-center justify-between gap-3 ${colors[type] || colors.info}`;
-  toast.innerHTML = `<span>${esc(msg)}</span><button onclick="this.parentElement.remove()" class="opacity-80 hover:opacity-100 font-bold text-lg leading-none">&times;</button>`;
+  toast.innerHTML = `<span>${esc(msg)}</span><button type="button" onclick="this.parentElement.remove()" class="opacity-80 hover:opacity-100 font-bold text-lg leading-none">&times;</button>`;
   root.appendChild(toast);
   setTimeout(() => { if (toast.parentElement) toast.remove(); }, 3400);
 }
 
 function openModal(html, maxWidth = 'max-w-2xl') {
   const root = document.getElementById('modal-root');
+  if (!root) return;
   root.innerHTML = `<div class="bg-white rounded-t-3xl md:rounded-2xl shadow-2xl w-full ${maxWidth} max-h-[92vh] md:max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 animate-[fadeIn_0.1s_ease]">${html}</div>`;
   root.classList.remove('hidden');
   root.classList.add('flex');
@@ -985,79 +1177,126 @@ function openModal(html, maxWidth = 'max-w-2xl') {
 
 function closeModal() {
   const root = document.getElementById('modal-root');
+  if (!root) return;
   root.classList.add('hidden');
   root.classList.remove('flex');
   root.innerHTML = '';
 }
 
 function openConfirmModal(title, message, onConfirm, confirmText = 'Ya, Lanjutkan', btnClass = 'bg-rose-600 hover:bg-rose-700') {
-  window.__confirmAction = () => { closeModal(); onConfirm(); };
+  window.__confirmAction = () => {
+    const fn = onConfirm;
+    window.__confirmAction = null;
+    closeModal();
+    if (typeof fn === 'function') fn();
+  };
   openModal(`
     <div class="p-6">
       <h3 class="text-lg font-bold text-slate-900 mb-2">${esc(title)}</h3>
       <p class="text-sm text-slate-600 mb-6">${esc(message)}</p>
       <div class="flex justify-end gap-2">
-        <button onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50">Batal</button>
-        <button onclick="window.__confirmAction()" class="px-4 py-2.5 rounded-xl text-white text-sm font-semibold ${btnClass}">${esc(confirmText)}</button>
+        <button type="button" onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50">Batal</button>
+        <button type="button" onclick="if(window.__confirmAction) window.__confirmAction()" class="px-4 py-2.5 rounded-xl text-white text-sm font-semibold ${btnClass}">${esc(confirmText)}</button>
       </div>
     </div>
   `, 'max-w-md');
 }
 
 function copyText(text, successMsg = 'Berhasil disalin!') {
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.style.position = 'fixed';
-  ta.style.opacity = '0';
-  document.body.appendChild(ta);
-  ta.select();
-  try { document.execCommand('copy'); showToast(successMsg, 'success'); }
-  catch (e) { showToast('Gagal menyalin otomatis.', 'warning'); }
-  document.body.removeChild(ta);
+  const content = String(text === undefined || text === null ? '' : text);
+  const fallbackCopy = () => {
+    const ta = document.createElement('textarea');
+    ta.value = content;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      const ok = document.execCommand('copy');
+      showToast(ok ? successMsg : 'Gagal menyalin otomatis.', ok ? 'success' : 'warning');
+    } catch (e) {
+      showToast('Gagal menyalin otomatis.', 'warning');
+    }
+    document.body.removeChild(ta);
+  };
+
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(content)
+      .then(() => showToast(successMsg, 'success'))
+      .catch(() => fallbackCopy());
+  } else {
+    fallbackCopy();
+  }
 }
 
 function exportCSV(filename, headers, rows) {
-  const csvRows = [headers.join(',')];
-  rows.forEach(r => csvRows.push(r.map(v => `"${String(v === undefined || v === null ? '' : v).replace(/"/g, '""')}"`).join(',')));
-  const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const csvCell = v => `"${String(v === undefined || v === null ? '' : v).replace(/"/g, '""')}"`;
+  const csvRows = [headers.map(csvCell).join(',')];
+  rows.forEach(r => csvRows.push(r.map(csvCell).join(',')));
+  const blob = new Blob(['\uFEFF' + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast('File CSV berhasil diunduh!', 'success');
 }
 
 async function renderOffscreenToCanvas(htmlContent, fixedWidthPx = 1280) {
+  if (typeof html2canvas !== 'function') {
+    throw new Error('Library html2canvas belum dimuat. Pastikan koneksi internet aktif lalu muat ulang halaman.');
+  }
   const host = document.getElementById('export-offscreen-host');
+  if (!host) {
+    throw new Error('Elemen #export-offscreen-host tidak ditemukan di halaman.');
+  }
   host.innerHTML = `<div style="width:${fixedWidthPx}px; background:#ffffff; padding:24px; box-sizing:border-box;">${htmlContent}</div>`;
-  const target = host.firstElementChild;
+  try {
+    const target = host.firstElementChild;
 
-  // Tunggu semua gambar (termasuk logo base64) selesai dimuat agar tidak pernah kosong saat ekspor
-  const imgs = Array.from(target.querySelectorAll('img'));
-  await Promise.all(imgs.map(img => {
-    if (img.complete && img.naturalWidth > 0) return Promise.resolve();
-    return new Promise(res => {
-      const done = () => res();
-      img.addEventListener('load', done, { once: true });
-      img.addEventListener('error', done, { once: true });
-      setTimeout(done, 2500);
+    // Tunggu semua gambar (termasuk logo base64) selesai dimuat agar tidak pernah kosong saat ekspor
+    const waitImages = list => Promise.all(list.map(img => {
+      if (img.complete) return Promise.resolve();
+      return new Promise(res => {
+        const timer = setTimeout(res, 2500);
+        const done = () => { clearTimeout(timer); res(); };
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+      });
+    }));
+
+    await waitImages(Array.from(target.querySelectorAll('img')));
+
+    // Beri kesempatan jika ada gambar fallback (onerror -> retry lh3) yang masih loading
+    const retryImgs = Array.from(target.querySelectorAll('img')).filter(img => img.style.display !== 'none' && !img.complete);
+    if (retryImgs.length > 0) await waitImages(retryImgs);
+
+    await new Promise(r => setTimeout(r, 80));
+    return await html2canvas(target, {
+      scale: 2,
+      backgroundColor: '#ffffff',
+      useCORS: true,
+      allowTaint: false,
+      logging: false,
+      windowWidth: fixedWidthPx
     });
-  }));
-
-  await new Promise(r => setTimeout(r, 80));
-  const canvas = await html2canvas(target, {
-    scale: 2,
-    backgroundColor: '#ffffff',
-    useCORS: true,
-    allowTaint: false,
-    logging: false,
-    windowWidth: fixedWidthPx
-  });
-  host.innerHTML = '';
-  return canvas;
+  } finally {
+    host.innerHTML = '';
+  }
 }
 
 function exportCanvasToPDF(canvas, filename, { orientation = 'landscape', margin = 10 } = {}) {
+  if (!window.jspdf || !window.jspdf.jsPDF) {
+    throw new Error('Library jsPDF belum dimuat. Pastikan koneksi internet aktif lalu muat ulang halaman.');
+  }
+  if (!canvas || !canvas.width || !canvas.height) {
+    throw new Error('Gambar ekspor kosong atau tidak valid.');
+  }
   const { jsPDF } = window.jspdf;
   const pdf = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
   const pageW = pdf.internal.pageSize.getWidth();
@@ -1075,7 +1314,7 @@ function exportCanvasToPDF(canvas, filename, { orientation = 'landscape', margin
     const offsetX = margin + (contentW - drawW) / 2;
     pdf.addImage(canvas.toDataURL('image/png'), 'PNG', offsetX, margin, drawW, drawH);
   } else {
-    const slicePxHeight = Math.floor(canvas.width * (contentH / contentW));
+    const slicePxHeight = Math.max(1, Math.floor(canvas.width * (contentH / contentW)));
     let yOffset = 0;
     let pageIdx = 0;
     while (yOffset < canvas.height) {
@@ -1099,35 +1338,65 @@ function exportCanvasToPDF(canvas, filename, { orientation = 'landscape', margin
 
 /**
  * =========================================================================
- * LAYER API (TERHUBUNG KE GOOGLE APPS SCRIPT V2.1)
+ * LAYER API (TERHUBUNG KE GOOGLE APPS SCRIPT V2.2)
  * =========================================================================
  */
-async function apiPost(action, payload = {}, { silent = false } = {}) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 60000) {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, options);
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('Koneksi ke server terlalu lama (timeout). Periksa internet lalu coba lagi.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function parseApiJsonResponse(res, fallbackMsg) {
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error(`${fallbackMsg} (Respons server bukan JSON valid, status ${res.status}).`);
+  }
+}
+
+async function apiPost(action, payload = {}, { silent = false, timeoutMs = 60000 } = {}) {
   if (!GAS_URL) {
     throw new Error('URL Web App (GAS_URL) di app-core.js belum diisi.');
   }
   if (!silent) showLoading(true);
   try {
-    const bodyObj = { action, ...payload };
+    const bodyObj = { ...payload, action };
     if (action !== 'login' && STATE.user?.authToken) {
       bodyObj.authToken = STATE.user.authToken;
     }
-    const res = await fetch(GAS_URL, {
+    const res = await fetchWithTimeout(GAS_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(bodyObj)
-    });
-    const json = await res.json();
+    }, timeoutMs);
+    const json = await parseApiJsonResponse(res, 'Gagal terhubung ke server Apps Script.');
     if (!json.ok) {
       const err = new Error(json.error || 'Terjadi kesalahan pada server.');
       if (json.code === 'AUTH_REQUIRED' && action !== 'login') {
         err.authExpired = true;
-        localStorage.removeItem(STORAGE_KEY_SESSION);
-        localStorage.removeItem(STORAGE_KEY_CACHE);
+        const wasLoggedIn = Boolean(STATE.user);
+        safeStorageRemove(STORAGE_KEY_SESSION);
+        safeStorageRemove(STORAGE_KEY_CACHE);
         STATE.user = null;
-        if (typeof closeModal === 'function') closeModal();
-        if (typeof renderLoginPage === 'function') renderLoginPage();
-        showToast(err.message, 'warning');
+        if (wasLoggedIn) {
+          if (typeof closeModal === 'function') closeModal();
+          if (typeof renderLoginPage === 'function') renderLoginPage();
+          showToast(err.message, 'warning');
+        }
       }
       throw err;
     }
@@ -1137,15 +1406,15 @@ async function apiPost(action, payload = {}, { silent = false } = {}) {
   }
 }
 
-async function apiGetPublic({ silent = false } = {}) {
+async function apiGetPublic({ silent = false, timeoutMs = 60000 } = {}) {
   if (!GAS_URL) {
     throw new Error('URL Web App (GAS_URL) di app-core.js belum diisi.');
   }
   if (!silent) showLoading(true, 'Memuat jadwal publik...');
   try {
     const sep = GAS_URL.includes('?') ? '&' : '?';
-    const res = await fetch(GAS_URL + sep + 'action=publicSchedule');
-    const json = await res.json();
+    const res = await fetchWithTimeout(GAS_URL + sep + 'action=publicSchedule', {}, timeoutMs);
+    const json = await parseApiJsonResponse(res, 'Gagal memuat jadwal publik.');
     if (!json.ok) throw new Error(json.error || 'Gagal memuat jadwal publik.');
     return json.data;
   } finally {
@@ -1160,17 +1429,22 @@ async function apiGetPublic({ silent = false } = {}) {
  */
 function calculateSessionFee(sesi) {
   if (sesi.Status_Sesi === 'Kosong / Libur') {
-    return { fee: 0, siswaCount: 0, displaySiswa: '', mapelLabel: sesi.Mapel || '', isOverride: false, isFlat: false };
+    return { fee: 0, siswaCount: 0, siswaNames: [], displaySiswa: '', mapelLabel: sesi.Mapel || '', isOverride: false, isFlat: false };
   }
   const overrides = getSessionFeeOverridesMap();
-  const ov = overrides[sesi.ID_Sesi];
+  const sesiKey = idKey(sesi.ID_Sesi);
+  let ov = overrides[sesiKey];
+  if (!ov && sesiKey) {
+    const matchedOvKey = Object.keys(overrides).find(k => sameId(k, sesiKey));
+    if (matchedOvKey) ov = overrides[matchedOvKey];
+  }
 
-  const absSesi = (STATE.data?.Absensi || []).filter(a => a.ID_Sesi === sesi.ID_Sesi && BILLABLE_STATUSES.includes(a.Status_Absen));
+  const absSesi = (STATE.data?.Absensi || []).filter(a => sameId(a.ID_Sesi, sesiKey) && BILLABLE_STATUSES.includes(a.Status_Absen));
   const muridMap = {};
-  (STATE.data?.Murid || []).forEach(m => { muridMap[m.ID_Murid] = m.Nama; });
+  (STATE.data?.Murid || []).forEach(m => { muridMap[idKey(m.ID_Murid)] = m.Nama; });
 
   let siswaCount = absSesi.length;
-  let siswaNames = absSesi.map(a => muridMap[a.ID_Murid] || a.ID_Murid);
+  let siswaNames = absSesi.map(a => muridMap[idKey(a.ID_Murid)] || a.ID_Murid);
   if (siswaCount === 0) {
     const klsMurid = getMembersOfKelompok(sesi);
     siswaCount = Math.max(1, klsMurid.length);
@@ -1182,39 +1456,66 @@ function calculateSessionFee(sesi) {
   const tierKey = siswaCount >= 9 ? '9+' : String(Math.max(1, siswaCount));
   let autoFee = 30000;
   if (prg) {
-    autoFee = isFlat ? Number(prg.flatFee || 0) : Number((prg.tiers && prg.tiers[tierKey]) ?? prg.flatFee ?? 30000);
+    if (isFlat) {
+      autoFee = Number(prg.flatFee || 0);
+    } else {
+      const tierVal = prg.tiers ? prg.tiers[tierKey] : undefined;
+      if (tierVal !== undefined && tierVal !== null && tierVal !== '' && !isNaN(Number(tierVal))) {
+        autoFee = Number(tierVal);
+      } else {
+        autoFee = Number(prg.flatFee ?? 30000);
+      }
+    }
   }
 
-  const fee = (ov && ov.fee !== undefined && ov.fee !== '') ? Number(ov.fee) : autoFee;
-  const mapelLabel = (ov && ov.mapel !== undefined) ? ov.mapel : (sesi.Mapel || '');
-  const displaySiswa = (ov && ov.siswa !== undefined) ? ov.siswa : (isFlat && prg?.hideSiswaIfFlat ? '' : siswaCount);
+  const hasFeeOverride = Boolean(ov && ov.fee !== undefined && ov.fee !== null && ov.fee !== '' && !isNaN(Number(ov.fee)));
+  const fee = hasFeeOverride ? Math.max(0, Number(ov.fee)) : autoFee;
+  const ovMapel = (ov && ov.mapel !== undefined && ov.mapel !== null) ? String(ov.mapel).trim() : '';
+  const mapelLabel = ovMapel || (sesi.Mapel || '');
+  const displaySiswa = (ov && ov.siswa !== undefined && ov.siswa !== null) ? ov.siswa : (isFlat && prg?.hideSiswaIfFlat ? '' : siswaCount);
 
-  return { fee, siswaCount, siswaNames, displaySiswa, mapelLabel, isOverride: Boolean(ov && ov.fee !== undefined && ov.fee !== ''), isFlat };
+  return { fee, siswaCount, siswaNames, displaySiswa, mapelLabel, isOverride: hasFeeOverride, isFlat };
 }
 
 function getTeacherFeeData(ym, idPengajar = '') {
+  const ymKey = String(ym || '').trim().slice(0, 7);
+  const pIdStr = idKey(idPengajar);
   const sesiDone = (STATE.data?.Jadwal_Sesi || []).filter(s =>
-    s.Status_Sesi === 'Selesai' && String(s.Tanggal || '').startsWith(ym) && (!idPengajar || s.ID_Pengajar === idPengajar)
+    s.Status_Sesi === 'Selesai' &&
+    normYmdKey(s.Tanggal).startsWith(ymKey) &&
+    (!pIdStr || sameId(s.ID_Pengajar, pIdStr))
   );
-  const manualAll = getManualFeeRows().filter(r => r.bulan === ym && (!idPengajar || r.idPengajar === idPengajar));
-  const teachers = (STATE.data?.Pengajar || []).filter(p => !idPengajar || p.ID_Pengajar === idPengajar);
+  const manualAll = getManualFeeRows().filter(r =>
+    String(r.bulan || '').trim().slice(0, 7) === ymKey &&
+    (!pIdStr || sameId(r.idPengajar, pIdStr))
+  );
+  const teachers = (STATE.data?.Pengajar || []).filter(p => !pIdStr || sameId(p.ID_Pengajar, pIdStr));
 
   return teachers.map(p => {
-    const pSesi = sesiDone.filter(s => s.ID_Pengajar === p.ID_Pengajar).sort((a, b) => (a.Tanggal + a.Jam_Mulai).localeCompare(b.Tanggal + b.Jam_Mulai));
+    const teacherId = idKey(p.ID_Pengajar);
+    const pSesi = sesiDone
+      .filter(s => sameId(s.ID_Pengajar, teacherId))
+      .sort((a, b) => (normYmdKey(a.Tanggal) + ' ' + String(a.Jam_Mulai || '')).localeCompare(normYmdKey(b.Tanggal) + ' ' + String(b.Jam_Mulai || '')));
     const details = pSesi.map(s => ({ sesi: s, calc: calculateSessionFee(s) }));
-    const pManual = manualAll.filter(r => r.idPengajar === p.ID_Pengajar);
+    const pManual = manualAll.filter(r => sameId(r.idPengajar, teacherId));
 
     const groupMap = new Map();
     const addGroup = (kelas, mapel, jmlSiswa, jmlPertemuan, fee) => {
-      const sKey = `${kelas}|${mapel}|${jmlSiswa}|${fee}`;
-      if (!groupMap.has(sKey)) groupMap.set(sKey, { kelas, mapel, jmlSiswa, jmlPertemuan: 0, fee: Number(fee || 0), total: 0 });
+      const kLabel = String(kelas || '').trim();
+      const mLabel = String(mapel || '').trim();
+      const feeNum = Math.max(0, Number(fee || 0));
+      const sKey = `${normKey(kLabel)}|${normKey(mLabel)}|${jmlSiswa}|${feeNum}`;
+      if (!groupMap.has(sKey)) groupMap.set(sKey, { kelas: kLabel, mapel: mLabel, jmlSiswa, jmlPertemuan: 0, fee: feeNum, total: 0 });
       const g = groupMap.get(sKey);
       g.jmlPertemuan += Number(jmlPertemuan || 1);
       g.total = g.jmlPertemuan * g.fee;
     };
 
     details.forEach(d => addGroup(d.sesi.Kelas_Kelompok, d.calc.mapelLabel, d.calc.displaySiswa, 1, d.calc.fee));
-    pManual.forEach(m => addGroup(m.kelas, m.mapel || '', m.jmlSiswa === '' || m.jmlSiswa === undefined ? '' : m.jmlSiswa, Number(m.jmlPertemuan || 1), Number(m.fee || 0)));
+    pManual.forEach(m => {
+      const manualSiswa = (m.jmlSiswa === '' || m.jmlSiswa === undefined || m.jmlSiswa === null) ? '' : m.jmlSiswa;
+      addGroup(m.kelas, m.mapel || '', manualSiswa, Number(m.jmlPertemuan || 1), Number(m.fee || 0));
+    });
 
     const platinumRows = Array.from(groupMap.values());
     const totalPertemuan = platinumRows.reduce((s, r) => s + r.jmlPertemuan, 0);
@@ -1225,13 +1526,15 @@ function getTeacherFeeData(ym, idPengajar = '') {
 }
 
 function calculateStudentBills(ym) {
-  const absList = (STATE.data?.Absensi || []).filter(a => String(a.Tanggal || '').startsWith(ym));
-  const bayarList = (STATE.data?.Pembayaran || []).filter(b => b.Bulan === ym);
+  const ymKey = String(ym || '').trim().slice(0, 7);
+  const absList = (STATE.data?.Absensi || []).filter(a => normYmdKey(a.Tanggal).startsWith(ymKey));
+  const bayarList = (STATE.data?.Pembayaran || []).filter(b => String(b.Bulan || '').trim().slice(0, 7) === ymKey);
 
   return (STATE.data?.Murid || []).map(m => {
-    const mAbs = absList.filter(a => a.ID_Murid === m.ID_Murid);
+    const mId = idKey(m.ID_Murid);
+    const mAbs = absList.filter(a => sameId(a.ID_Murid, mId));
     const billable = mAbs.filter(a => BILLABLE_STATUSES.includes(a.Status_Absen));
-    const pay = bayarList.find(b => b.ID_Murid === m.ID_Murid);
+    const pay = bayarList.find(b => sameId(b.ID_Murid, mId));
 
     const groups = getKelompokOfMurid(m.ID_Murid);
     const paketGroups = m.Status === 'Aktif'
@@ -1239,16 +1542,21 @@ function calculateStudentBills(ym) {
       : [];
 
     const isPaket = m.Skema_Biaya === 'Paket Bulanan';
-    const basePaket = (isPaket && m.Status === 'Aktif') ? Number(m.Tarif_Default || 0) : 0;
-    const totalPaketKelompok = paketGroups.reduce((s, g) => s + Number(g.Tarif_Kelompok || 0), 0);
-    const totalPerPertemuan = billable.reduce((s, a) => s + Number(a.Nominal_Tagihan || 0), 0);
+    const basePaket = (isPaket && m.Status === 'Aktif') ? Math.max(0, Number(m.Tarif_Default || 0)) : 0;
+    const totalPaketKelompok = paketGroups.reduce((s, g) => s + Math.max(0, Number(g.Tarif_Kelompok || 0)), 0);
+    const totalPerPertemuan = billable.reduce((s, a) => s + Math.max(0, Number(a.Nominal_Tagihan || 0)), 0);
     const hasPaket = isPaket || paketGroups.length > 0;
     const autoTotal = basePaket + totalPaketKelompok + totalPerPertemuan;
 
-    const total = (hasPaket && pay && pay.Total_Tagihan !== undefined && pay.Total_Tagihan !== '')
-      ? Number(pay.Total_Tagihan)
-      : autoTotal;
-    const dibayar = Number(pay?.Sudah_Dibayar || 0);
+    const hasTotalOverride = Boolean(
+      pay &&
+      pay.Total_Tagihan !== undefined &&
+      pay.Total_Tagihan !== null &&
+      pay.Total_Tagihan !== '' &&
+      !isNaN(Number(pay.Total_Tagihan))
+    );
+    const total = (hasPaket && hasTotalOverride) ? Math.max(0, Number(pay.Total_Tagihan)) : autoTotal;
+    const dibayar = Math.max(0, Number(pay?.Sudah_Dibayar || 0));
     const sisa = Math.max(0, total - dibayar);
     const status = total === 0 ? 'Lunas' : (sisa === 0 ? 'Lunas' : (dibayar > 0 ? 'DP' : 'Belum'));
 
@@ -1270,38 +1578,50 @@ function calculateStudentBills(ym) {
       status,
       payRecord: pay
     };
-  }).filter(b => b.murid.Status === 'Aktif' || b.jmlTertagih > 0 || b.dibayar > 0);
+  }).filter(b => b.murid.Status === 'Aktif' || b.jmlTertagih > 0 || b.dibayar > 0 || Number(b.payRecord?.Total_Tagihan || 0) > 0);
 }
 
 function evaluateSessionValidation(draft, allSessions) {
   const errors = [], warnings = [];
-  if (!draft.Tanggal || !draft.Jam_Mulai || !draft.Jam_Selesai) return { level: 'green', errors, warnings };
+  if (!draft || draft.Status_Sesi === 'Kosong / Libur') return { level: 'green', errors, warnings };
+  const draftDate = normYmdKey(draft.Tanggal);
+  if (!draftDate || !draft.Jam_Mulai || !draft.Jam_Selesai) return { level: 'green', errors, warnings };
+
+  const startMin = timeToMin(draft.Jam_Mulai);
+  const endMin = timeToMin(draft.Jam_Selesai);
+  if (startMin >= 0 && endMin >= 0 && endMin <= startMin) {
+    errors.push('Jam selesai harus lebih besar dari jam mulai');
+  }
 
   const draftKlp = resolveKelompok(draft);
-  const peers = allSessions.filter(s =>
-    s.ID_Sesi !== draft.ID_Sesi &&
-    s.Tanggal === draft.Tanggal &&
+  const draftId = idKey(draft.ID_Sesi);
+  const draftPgjId = idKey(draft.ID_Pengajar);
+  const draftRngId = idKey(draft.ID_Ruangan);
+
+  const peers = (allSessions || []).filter(s =>
+    !(draftId && sameId(s.ID_Sesi, draftId)) &&
+    normYmdKey(s.Tanggal) === draftDate &&
     s.Status_Sesi !== 'Kosong / Libur' &&
     isOverlap(draft.Jam_Mulai, draft.Jam_Selesai, s.Jam_Mulai, s.Jam_Selesai)
   );
 
   peers.forEach(p => {
-    if (draft.ID_Pengajar && p.ID_Pengajar === draft.ID_Pengajar) {
+    if (draftPgjId && sameId(p.ID_Pengajar, draftPgjId)) {
       errors.push(`Pengajar bentrok dengan kelas ${p.Kelas_Kelompok} (${formatTimeRange(p.Jam_Mulai, p.Jam_Selesai)})`);
     }
-    if (draft.ID_Ruangan && p.ID_Ruangan === draft.ID_Ruangan) {
+    if (draftRngId && sameId(p.ID_Ruangan, draftRngId)) {
       errors.push(`Ruangan bentrok dengan kelas ${p.Kelas_Kelompok} (${formatTimeRange(p.Jam_Mulai, p.Jam_Selesai)})`);
     }
     const peerKlp = resolveKelompok(p);
     const sameGroup = (draftKlp && peerKlp)
-      ? draftKlp.ID_Kelompok === peerKlp.ID_Kelompok
+      ? sameId(draftKlp.ID_Kelompok, peerKlp.ID_Kelompok)
       : (normKey(draft.Kelas_Kelompok) && normKey(draft.Kelas_Kelompok) === normKey(p.Kelas_Kelompok));
     if (sameGroup) {
       errors.push(`Kelompok ${p.Kelas_Kelompok} sudah ada jadwal ${p.Mapel} (${formatTimeRange(p.Jam_Mulai, p.Jam_Selesai)})`);
     }
   });
 
-  const rng = (STATE.data?.Ruangan || []).find(x => x.ID_Ruangan === draft.ID_Ruangan);
+  const rng = draftRngId ? (STATE.data?.Ruangan || []).find(x => sameId(x.ID_Ruangan, draftRngId)) : null;
   const jmlMurid = getMembersOfKelompok(draft).length;
   if (rng && Number(rng.Kapasitas) > 0 && jmlMurid > Number(rng.Kapasitas)) {
     warnings.push(`Kapasitas ${rng.Nama_Ruang} (${rng.Kapasitas} anak) kurang untuk ${jmlMurid} murid aktif`);
