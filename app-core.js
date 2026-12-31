@@ -1,12 +1,12 @@
 /**
  * =========================================================================
  * BIMBEL PLATINUM — CORE (CONFIG, STATE, HELPERS, API & ENGINE HITUNGAN)
- * Versi Revisi Selaras Code.gs V2.2 & app-admin.js (Hardened)
+ * Versi Revisi Tahap 2 — Selaras Code.gs V2.2 & Seluruh Modul Frontend
  * =========================================================================
  */
 
 // Tempel URL Web App Google Apps Script Anda di dalam tanda kutip di bawah ini
-const GAS_URL = "https://script.google.com/macros/s/AKfycbylGBp0qQnFjaVAaymzRC3ZIuxQLSUK9oQ01Joh_kor_Sg2vWRdYI2JKVM7sMgSNEEWNg/exec";
+const GAS_URL = "https://script.google.com/macros/s/AKfycbyWwjKhlAWjYLkFyk_HksTWwLLp8MCq7LeOV7VYEeGybxD5TBtgckT8m-RWNWcX81Zqvg/exec";
 
 const BILLABLE_STATUSES = ['Hadir', 'Izin', 'Alpa'];
 const ABSEN_OPTIONS = ['Hadir', 'Izin', 'Izin (Pengganti)', 'Alpa'];
@@ -397,7 +397,7 @@ function formatTimeRange(start, end) {
   return `${formatTimeDisplay(start)}–${formatTimeDisplay(end)}`;
 }
 
-// Opsi tampilkan / sembunyikan hari Minggu (default: sembunyi karena umumnya libur)
+// Opsi tampilkan / sembunyikan hari Minggu (mengikuti Setting server, default lokal false bila belum diset)
 function isSundayVisible() {
   if (STATE.filters.showSunday !== null && STATE.filters.showSunday !== undefined) {
     return Boolean(STATE.filters.showSunday);
@@ -490,7 +490,7 @@ function saveSessionToStorage() {
   const safeUser = { ...STATE.user };
   delete safeUser.Password;
   delete safeUser.password;
-  safeStorageSet(STORAGE_KEY_SESSION, JSON.stringify(safeUser));
+  safeStorageSet(STORAGE_KEY_SESSION, JSON.stringify({ user: safeUser }));
 }
 
 function syncSessionFromData() {
@@ -552,6 +552,16 @@ function deleteLocalRow(sheetName, pkField, id) {
   saveDataToCache();
 }
 
+function formatMapelListStr(val) {
+  if (Array.isArray(val)) {
+    return val.map(x => String(x || '').trim()).filter(Boolean).join(', ');
+  }
+  if (typeof val === 'string') {
+    return val.split(',').map(x => x.trim()).filter(Boolean).join(', ');
+  }
+  return '';
+}
+
 function syncMuridKelompokLocal(idMurid, kelompokIds, primaryKelompokId = '', mapelByKelompok = null) {
   if (!STATE.data) return '';
   const selectedSet = new Set((kelompokIds || []).map(idKey).filter(Boolean));
@@ -577,8 +587,9 @@ function syncMuridKelompokLocal(idMurid, kelompokIds, primaryKelompokId = '', ma
 
     if (mapelByKelompok && typeof mapelByKelompok === 'object') {
       const mp = parseKelompokMapelMap(k);
-      const val = String(mapelByKelompok[kIdStr] ?? mapelByKelompok[k.ID_Kelompok] ?? '').trim();
-      if (want && val) mp[idStr] = val;
+      const rawVal = mapelByKelompok[kIdStr] ?? mapelByKelompok[k.ID_Kelompok];
+      const formatted = formatMapelListStr(rawVal);
+      if (want && formatted) mp[idStr] = formatted.split(',').map(x => x.trim()).filter(Boolean);
       else delete mp[idStr];
       k.Mapel_Anggota = Object.keys(mp).length ? JSON.stringify(mp) : '';
     } else if (!want && k.Mapel_Anggota) {
@@ -606,7 +617,26 @@ function getProgramConfigList() {
   if (raw) {
     try {
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const defaults = getDefaultProgramConfig();
+        return parsed
+          .filter(p => p && String(p.name || '').trim())
+          .map((p, idx) => {
+            const defMatch = defaults.find(d => normKey(d.name) === normKey(p.name));
+            return {
+              id: p.id || defMatch?.id || `prg-${idx + 1}`,
+              name: String(p.name).trim(),
+              color: p.color || defMatch?.color || '#1d4ed8',
+              defaultTipe: p.defaultTipe || defMatch?.defaultTipe || 'Offline',
+              defaultSkema: p.defaultSkema || defMatch?.defaultSkema || 'Per Pertemuan',
+              defaultTarifMurid: p.defaultTarifMurid !== undefined ? Number(p.defaultTarifMurid || 0) : (defMatch?.defaultTarifMurid ?? 30000),
+              feeMode: p.feeMode || defMatch?.feeMode || 'tiered',
+              flatFee: p.flatFee !== undefined ? Number(p.flatFee || 0) : (defMatch?.flatFee ?? 30000),
+              hideSiswaIfFlat: p.hideSiswaIfFlat !== undefined ? Boolean(p.hideSiswaIfFlat) : Boolean(defMatch?.hideSiswaIfFlat),
+              tiers: (p.tiers && typeof p.tiers === 'object') ? p.tiers : (defMatch?.tiers || {})
+            };
+          });
+      }
     } catch (e) {}
   }
   return getDefaultProgramConfig();
@@ -710,7 +740,7 @@ function parseKelompokMapelMap(klp) {
   if (!klp || !klp.Mapel_Anggota) return {};
   try {
     const obj = typeof klp.Mapel_Anggota === 'string' ? JSON.parse(klp.Mapel_Anggota) : klp.Mapel_Anggota;
-    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? { ...obj } : {};
   } catch (e) {
     return {};
   }
@@ -720,9 +750,9 @@ function getStudentMapelInKelompok(klp, idMurid) {
   const mp = parseKelompokMapelMap(klp);
   const key = idKey(idMurid);
   if (!key) return '';
-  if (mp[key] !== undefined) return String(mp[key] || '').trim();
+  if (mp[key] !== undefined) return formatMapelListStr(mp[key]);
   const matchedKey = Object.keys(mp).find(k => sameId(k, key));
-  return matchedKey ? String(mp[matchedKey] || '').trim() : '';
+  return matchedKey ? formatMapelListStr(mp[matchedKey]) : '';
 }
 
 function normMapelToken(str) {
@@ -1276,6 +1306,15 @@ async function renderOffscreenToCanvas(htmlContent, fixedWidthPx = 1280) {
     const retryImgs = Array.from(target.querySelectorAll('img')).filter(img => img.style.display !== 'none' && !img.complete);
     if (retryImgs.length > 0) await waitImages(retryImgs);
 
+    // Jika masih ada gambar yang gagal dimuat, alihkan ke fallback inisial agar tidak muncul ikon pecah
+    Array.from(target.querySelectorAll('img')).forEach(img => {
+      if (img.style.display !== 'none' && img.naturalWidth === 0) {
+        img.style.display = 'none';
+        const fb = img.nextElementSibling;
+        if (fb) fb.style.display = 'flex';
+      }
+    });
+
     await new Promise(r => setTimeout(r, 80));
     return await html2canvas(target, {
       scale: 2,
@@ -1392,6 +1431,8 @@ async function apiPost(action, payload = {}, { silent = false, timeoutMs = 60000
         safeStorageRemove(STORAGE_KEY_SESSION);
         safeStorageRemove(STORAGE_KEY_CACHE);
         STATE.user = null;
+        STATE.data = null;
+        STATE.draftJadwal = { snapshot: null, createdIds: [], updatedIds: [], deletedIds: [] };
         if (wasLoggedIn) {
           if (typeof closeModal === 'function') closeModal();
           if (typeof renderLoginPage === 'function') renderLoginPage();
@@ -1517,7 +1558,9 @@ function getTeacherFeeData(ym, idPengajar = '') {
       addGroup(m.kelas, m.mapel || '', manualSiswa, Number(m.jmlPertemuan || 1), Number(m.fee || 0));
     });
 
-    const platinumRows = Array.from(groupMap.values());
+    const platinumRows = Array.from(groupMap.values()).sort((a, b) =>
+      compareClassName(a.kelas, b.kelas) || a.mapel.localeCompare(b.mapel, 'id', { sensitivity: 'base' })
+    );
     const totalPertemuan = platinumRows.reduce((s, r) => s + r.jmlPertemuan, 0);
     const totalFee = platinumRows.reduce((s, r) => s + r.total, 0);
 
