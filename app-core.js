@@ -1,15 +1,21 @@
 /**
  * =========================================================================
  * BIMBEL PLATINUM — CORE (CONFIG, STATE, HELPERS, API & ENGINE HITUNGAN)
- * Versi Revisi Tahap 2 — Selaras Code.gs V2.2 & Seluruh Modul Frontend
+ * Versi Revisi Tahap 3 — Selaras Code.gs V2.3 & Optimistic UI
  * =========================================================================
  */
 
 // Tempel URL Web App Google Apps Script Anda di dalam tanda kutip di bawah ini
-const GAS_URL = "https://script.google.com/macros/s/AKfycbyWwjKhlAWjYLkFyk_HksTWwLLp8MCq7LeOV7VYEeGybxD5TBtgckT8m-RWNWcX81Zqvg/exec";
+const GAS_URL = "https://script.google.com/macros/s/AKfycbybrnE-LxxW1CWvNlR25n83mEz-BAL146VvfM01fwasGUAL3CQ72LxDRQVsCayij1-kbg/exec";
 
 const BILLABLE_STATUSES = ['Hadir', 'Izin', 'Alpa'];
 const ABSEN_OPTIONS = ['Hadir', 'Izin', 'Izin (Pengganti)', 'Alpa'];
+const MURID_STATUS_OPTIONS = ['Aktif', 'Cuti', 'Off / Berhenti'];
+const DEFAULT_MAPEL_CHIPS = [
+  'Matematika', 'IPA', 'IPAS', 'B. Inggris', 'B. Indonesia',
+  'Fisika', 'Kimia', 'Biologi', 'IPS', 'Ekonomi',
+  'Geografi', 'Sejarah', 'PPKn', 'UTBK / TKA'
+];
 const HARI_LIST = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 const HARI_SHORT = { Senin: 'Sen', Selasa: 'Sel', Rabu: 'Rab', Kamis: 'Kam', Jumat: 'Jum', Sabtu: 'Sab', Minggu: 'Min' };
 const BULAN_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -100,6 +106,54 @@ function safeStorageRemove(key) {
   } catch (e) {
     return false;
   }
+}
+
+/**
+ * =========================================================================
+ * HELPER STATUS MURID (AKTIF / CUTI / OFF / BERHENTI)
+ * =========================================================================
+ */
+function normalizeMuridStatus(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 'Aktif';
+  const low = s.toLowerCase();
+  if (low === 'aktif') return 'Aktif';
+  if (low === 'cuti') return 'Cuti';
+  if (low === 'off' || low === 'berhenti' || low === 'off / berhenti' || low === 'off/berhenti' || low === 'nonaktif' || low === 'non-aktif') {
+    return 'Off / Berhenti';
+  }
+  return s;
+}
+
+function isMuridAktif(muridOrStatus) {
+  const raw = (muridOrStatus && typeof muridOrStatus === 'object') ? muridOrStatus.Status : muridOrStatus;
+  return normalizeMuridStatus(raw) === 'Aktif';
+}
+
+function getMuridStatusMeta(raw) {
+  const st = normalizeMuridStatus(raw);
+  if (st === 'Aktif') {
+    return {
+      value: 'Aktif',
+      label: 'Aktif',
+      badgeClass: 'bg-emerald-100 text-emerald-700 border border-emerald-200',
+      dotClass: 'bg-emerald-500'
+    };
+  }
+  if (st === 'Cuti') {
+    return {
+      value: 'Cuti',
+      label: 'Cuti',
+      badgeClass: 'bg-amber-100 text-amber-800 border border-amber-200',
+      dotClass: 'bg-amber-500'
+    };
+  }
+  return {
+    value: 'Off / Berhenti',
+    label: 'Off / Berhenti',
+    badgeClass: 'bg-rose-100 text-rose-700 border border-rose-200',
+    dotClass: 'bg-rose-500'
+  };
 }
 
 /**
@@ -309,6 +363,15 @@ function timeToMin(t) {
   return (h * 60) + (m || 0);
 }
 
+function normalizeTimeHHMM(val, fallback = '14:30') {
+  const s = String(val || '').trim();
+  const match = s.match(/^(\d{1,2})\s*[:.]\s*(\d{1,2})$/);
+  if (!match) return fallback;
+  const h = Math.min(23, Math.max(0, parseInt(match[1], 10)));
+  const m = Math.min(59, Math.max(0, parseInt(match[2], 10)));
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 function addMinutesToTime(hhmm, mins = 90) {
   const start = timeToMin(hhmm);
   if (start < 0) return hhmm || '16:00';
@@ -482,6 +545,45 @@ const STATE = {
 
 /**
  * =========================================================================
+ * ANTREAN SINKRONISASI LATAR BELAKANG (OPTIMISTIC UI BERSAMA)
+ * =========================================================================
+ */
+let __bgSyncChain = Promise.resolve();
+let __bgSyncPending = 0;
+
+function getBgSyncPendingCount() {
+  return __bgSyncPending;
+}
+
+function setSyncStatusUI(status) {
+  STATE.syncStatus = status;
+  if (typeof updateSyncBadges === 'function') {
+    try { updateSyncBadges(); } catch (e) {}
+  }
+}
+
+function enqueueBgSync(taskFn) {
+  __bgSyncPending++;
+  setSyncStatusUI('syncing');
+
+  const run = async () => {
+    try {
+      return await taskFn();
+    } finally {
+      __bgSyncPending = Math.max(0, __bgSyncPending - 1);
+      if (__bgSyncPending === 0 && STATE.syncStatus === 'syncing') {
+        setSyncStatusUI('synced');
+      }
+    }
+  };
+
+  const promise = __bgSyncChain.then(run, run);
+  __bgSyncChain = promise.catch(() => {});
+  return promise;
+}
+
+/**
+ * =========================================================================
  * HELPER SESSION, CACHE & OPTIMISTIC UI (SIMPAN INSTAN TANPA TUNGGU MODAL)
  * =========================================================================
  */
@@ -552,14 +654,27 @@ function deleteLocalRow(sheetName, pkField, id) {
   saveDataToCache();
 }
 
-function formatMapelListStr(val) {
+function parseMapelList(val) {
+  let raw = [];
   if (Array.isArray(val)) {
-    return val.map(x => String(x || '').trim()).filter(Boolean).join(', ');
+    raw = val.map(x => String(x || '').trim()).filter(Boolean);
+  } else if (typeof val === 'string') {
+    raw = val.split(/[,;]+/).map(x => x.trim()).filter(Boolean);
   }
-  if (typeof val === 'string') {
-    return val.split(',').map(x => x.trim()).filter(Boolean).join(', ');
-  }
-  return '';
+  const seen = new Set();
+  const out = [];
+  raw.forEach(item => {
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(item);
+    }
+  });
+  return out;
+}
+
+function formatMapelListStr(val) {
+  return parseMapelList(val).join(', ');
 }
 
 function syncMuridKelompokLocal(idMurid, kelompokIds, primaryKelompokId = '', mapelByKelompok = null) {
@@ -587,15 +702,18 @@ function syncMuridKelompokLocal(idMurid, kelompokIds, primaryKelompokId = '', ma
 
     if (mapelByKelompok && typeof mapelByKelompok === 'object') {
       const mp = parseKelompokMapelMap(k);
+      const existingKey = Object.keys(mp).find(mk => sameId(mk, idStr));
+      if (existingKey && existingKey !== idStr) delete mp[existingKey];
       const rawVal = mapelByKelompok[kIdStr] ?? mapelByKelompok[k.ID_Kelompok];
-      const formatted = formatMapelListStr(rawVal);
-      if (want && formatted) mp[idStr] = formatted.split(',').map(x => x.trim()).filter(Boolean);
+      const list = parseMapelList(rawVal);
+      if (want && list.length > 0) mp[idStr] = list;
       else delete mp[idStr];
       k.Mapel_Anggota = Object.keys(mp).length ? JSON.stringify(mp) : '';
     } else if (!want && k.Mapel_Anggota) {
       const mp = parseKelompokMapelMap(k);
-      if (mp[idStr] !== undefined) {
-        delete mp[idStr];
+      const existingKey = Object.keys(mp).find(mk => sameId(mk, idStr));
+      if (existingKey !== undefined) {
+        delete mp[existingKey];
         k.Mapel_Anggota = Object.keys(mp).length ? JSON.stringify(mp) : '';
       }
     }
@@ -609,7 +727,7 @@ function syncMuridKelompokLocal(idMurid, kelompokIds, primaryKelompokId = '', ma
 
 /**
  * =========================================================================
- * HELPER PROGRAM DINAMIS, MULTI-KELOMPOK & MAPEL KHUSUS PER SISWA
+ * HELPER PROGRAM DINAMIS, MULTI-KELOMPOK & MAPEL PER SISWA
  * =========================================================================
  */
 function getProgramConfigList() {
@@ -702,20 +820,20 @@ function getKelompokOfMurid(idMurid) {
   return getKelompokList().filter(k => parseIdList(k.Anggota_IDs).includes(idStr));
 }
 
-// Pencocokan fleksibel singkatan mapel (Mat = Matematika, Big = B. Inggris, Fis = Fisika, dst)
+// Pencocokan fleksibel singkatan mapel (Mat/MTK = Matematika, Big = B. Inggris, IPA = IPAS, dst)
 const MAPEL_ALIAS_GROUPS = [
-  ['mat', 'mtk', 'matematika', 'math', 'mat wajib', 'mat minat'],
+  ['mat', 'mtk', 'matematika', 'math', 'mat wajib', 'mat minat', 'matematika wajib', 'matematika minat'],
   ['fis', 'fisika', 'physics'],
   ['kim', 'kimia', 'chemistry'],
   ['bio', 'biologi', 'biology'],
-  ['big', 'bing', 'b inggris', 'bahasa inggris', 'inggris', 'english'],
-  ['bind', 'bindo', 'b indonesia', 'bahasa indonesia', 'indonesia'],
+  ['big', 'bing', 'b ing', 'b inggris', 'bahasa inggris', 'inggris', 'english'],
+  ['bind', 'bindo', 'b indo', 'b indonesia', 'bahasa indonesia', 'indonesia'],
   ['eko', 'ekonomi'],
   ['geo', 'geografi'],
   ['sej', 'sejarah'],
   ['sos', 'sosiologi'],
-  ['ipa', 'sains'],
-  ['ips'],
+  ['ipa', 'ipas', 'sains', 'ilmu pengetahuan alam'],
+  ['ips', 'ilmu pengetahuan sosial'],
   ['ppkn', 'pkn'],
   ['pu', 'penalaran umum'],
   ['pk', 'pengetahuan kuantitatif'],
@@ -723,7 +841,8 @@ const MAPEL_ALIAS_GROUPS = [
   ['ppu', 'pengetahuan umum'],
   ['lbi', 'literasi bahasa indonesia'],
   ['lbe', 'literasi bahasa inggris'],
-  ['pm', 'penalaran matematika']
+  ['pm', 'penalaran matematika'],
+  ['utbk', 'tka', 'snbt', 'utbk tka']
 ];
 
 function escapeRegExp(str) {
@@ -755,6 +874,44 @@ function getStudentMapelInKelompok(klp, idMurid) {
   return matchedKey ? formatMapelListStr(mp[matchedKey]) : '';
 }
 
+function getStudentDefaultMapel(muridOrId) {
+  if (!muridOrId) return '';
+  if (typeof muridOrId === 'object') {
+    return formatMapelListStr(muridOrId.Mapel_Diikuti || '');
+  }
+  const key = idKey(muridOrId);
+  if (!key) return '';
+  const m = (STATE.data?.Murid || []).find(x => sameId(x.ID_Murid, key));
+  return m ? formatMapelListStr(m.Mapel_Diikuti || '') : '';
+}
+
+function getStudentEffectiveMapel(klp, muridOrId) {
+  const mid = (muridOrId && typeof muridOrId === 'object') ? muridOrId.ID_Murid : muridOrId;
+  const fromKlp = klp ? getStudentMapelInKelompok(klp, mid) : '';
+  if (fromKlp) return { mapelStr: fromKlp, source: 'kelompok' };
+  const fromMurid = getStudentDefaultMapel(muridOrId);
+  if (fromMurid) return { mapelStr: fromMurid, source: 'murid' };
+  return { mapelStr: '', source: 'all' };
+}
+
+function getAllKnownMapelList() {
+  const seen = new Set();
+  const out = [];
+  const add = (val) => {
+    parseMapelList(val).forEach(m => {
+      const k = m.toLowerCase();
+      if (!seen.has(k)) { seen.add(k); out.push(m); }
+    });
+  };
+  DEFAULT_MAPEL_CHIPS.forEach(add);
+  (STATE.data?.Pengajar || []).forEach(p => add(p.Mapel_Utama));
+  (STATE.data?.Jadwal_Sesi || []).forEach(s => {
+    if (s.Mapel) add(s.Mapel);
+  });
+  (STATE.data?.Murid || []).forEach(m => add(m.Mapel_Diikuti));
+  return out;
+}
+
 function normMapelToken(str) {
   return String(str || '').toLowerCase().replace(/[._\-/]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -773,9 +930,10 @@ function matchSingleMapel(allowedToken, sesiMapelNorm) {
 }
 
 function studentTakesMapel(klp, idMurid, sesiMapel) {
-  if (!klp || !sesiMapel) return true;
-  const raw = getStudentMapelInKelompok(klp, idMurid);
-  if (!raw) return true; // Kosong = murid mengambil semua mapel di kelompok ini
+  if (!sesiMapel) return true;
+  const eff = getStudentEffectiveMapel(klp, idMurid);
+  const raw = eff.mapelStr;
+  if (!raw) return true; // Kosong = murid mengikuti semua mapel
   const allowed = raw.split(/[,;+&]+/).map(s => s.trim()).filter(Boolean);
   if (allowed.length === 0) return true;
   const sesiNorm = normMapelToken(sesiMapel);
@@ -783,7 +941,7 @@ function studentTakesMapel(klp, idMurid, sesiMapel) {
 }
 
 function getMembersOfKelompok(kelompokOrSesi, { ignoreMapelFilter = false } = {}) {
-  const murids = (STATE.data?.Murid || []).filter(m => m.Status === 'Aktif');
+  const murids = (STATE.data?.Murid || []).filter(m => isMuridAktif(m));
   const klp = (kelompokOrSesi && kelompokOrSesi.Anggota_IDs !== undefined)
     ? kelompokOrSesi
     : resolveKelompok(kelompokOrSesi);
@@ -796,7 +954,7 @@ function getMembersOfKelompok(kelompokOrSesi, { ignoreMapelFilter = false } = {}
 
   const key = normKey(kelompokOrSesi?.Kelas_Kelompok || kelompokOrSesi?.Nama_Kelompok || '');
   if (!key) return [];
-  return murids.filter(m => normKey(m.Kelas_Kelompok) === key);
+  return murids.filter(m => normKey(m.Kelas_Kelompok) === key && (!sesiMapel || studentTakesMapel(null, m.ID_Murid, sesiMapel)));
 }
 
 /**
@@ -1289,6 +1447,14 @@ async function renderOffscreenToCanvas(htmlContent, fixedWidthPx = 1280) {
   try {
     const target = host.firstElementChild;
 
+    // Tunggu font web selesai dimuat agar metrik baseline teks akurat
+    if (document.fonts && document.fonts.ready) {
+      await Promise.race([
+        document.fonts.ready.catch(() => {}),
+        new Promise(r => setTimeout(r, 1500))
+      ]);
+    }
+
     // Tunggu semua gambar (termasuk logo base64) selesai dimuat agar tidak pernah kosong saat ekspor
     const waitImages = list => Promise.all(list.map(img => {
       if (img.complete) return Promise.resolve();
@@ -1322,7 +1488,13 @@ async function renderOffscreenToCanvas(htmlContent, fixedWidthPx = 1280) {
       useCORS: true,
       allowTaint: false,
       logging: false,
-      windowWidth: fixedWidthPx
+      windowWidth: fixedWidthPx,
+      onclone: (clonedDoc) => {
+        // Perbaiki konflik Tailwind Preflight (img { display: block }) dengan pengukur baseline html2canvas
+        const fixStyle = clonedDoc.createElement('style');
+        fixStyle.textContent = 'img { display: inline-block !important; }';
+        clonedDoc.head.appendChild(fixStyle);
+      }
     });
   } finally {
     host.innerHTML = '';
@@ -1377,7 +1549,7 @@ function exportCanvasToPDF(canvas, filename, { orientation = 'landscape', margin
 
 /**
  * =========================================================================
- * LAYER API (TERHUBUNG KE GOOGLE APPS SCRIPT V2.2)
+ * LAYER API (TERHUBUNG KE GOOGLE APPS SCRIPT V2.3)
  * =========================================================================
  */
 async function fetchWithTimeout(url, options = {}, timeoutMs = 60000) {
@@ -1578,14 +1750,15 @@ function calculateStudentBills(ym) {
     const mAbs = absList.filter(a => sameId(a.ID_Murid, mId));
     const billable = mAbs.filter(a => BILLABLE_STATUSES.includes(a.Status_Absen));
     const pay = bayarList.find(b => sameId(b.ID_Murid, mId));
+    const aktif = isMuridAktif(m);
 
     const groups = getKelompokOfMurid(m.ID_Murid);
-    const paketGroups = m.Status === 'Aktif'
+    const paketGroups = aktif
       ? groups.filter(g => g.Status !== 'Nonaktif' && g.Skema_Biaya_Kelompok === 'Paket Bulanan' && Number(g.Tarif_Kelompok || 0) > 0)
       : [];
 
     const isPaket = m.Skema_Biaya === 'Paket Bulanan';
-    const basePaket = (isPaket && m.Status === 'Aktif') ? Math.max(0, Number(m.Tarif_Default || 0)) : 0;
+    const basePaket = (isPaket && aktif) ? Math.max(0, Number(m.Tarif_Default || 0)) : 0;
     const totalPaketKelompok = paketGroups.reduce((s, g) => s + Math.max(0, Number(g.Tarif_Kelompok || 0)), 0);
     const totalPerPertemuan = billable.reduce((s, a) => s + Math.max(0, Number(a.Nominal_Tagihan || 0)), 0);
     const hasPaket = isPaket || paketGroups.length > 0;
@@ -1621,7 +1794,7 @@ function calculateStudentBills(ym) {
       status,
       payRecord: pay
     };
-  }).filter(b => b.murid.Status === 'Aktif' || b.jmlTertagih > 0 || b.dibayar > 0 || Number(b.payRecord?.Total_Tagihan || 0) > 0);
+  }).filter(b => isMuridAktif(b.murid) || b.jmlTertagih > 0 || b.dibayar > 0 || Number(b.payRecord?.Total_Tagihan || 0) > 0);
 }
 
 function evaluateSessionValidation(draft, allSessions) {
