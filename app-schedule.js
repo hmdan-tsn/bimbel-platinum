@@ -555,13 +555,54 @@ function renderJadwalHTML() {
   `;
 }
 
+function getProgramSortIndex(programName) {
+  const key = normKey(programName);
+  if (!key) return 9999;
+  const cfg = typeof getProgramConfigList === 'function' ? getProgramConfigList() : [];
+  const idx = cfg.findIndex(p => normKey(p.name) === key);
+  if (idx >= 0) return idx;
+
+  const fallbackOrder = [
+    'reguler sd', 'sd',
+    'reguler smp', 'smp',
+    'reguler sma', 'sma',
+    'privat',
+    'kelas online', 'online'
+  ];
+  const fbIdx = fallbackOrder.findIndex(k => key === k || key.includes(k));
+  return fbIdx >= 0 ? 100 + fbIdx : 500;
+}
+
+function groupRowsByProgramSection(rows) {
+  const sections = [];
+  const map = new Map();
+  rows.forEach(row => {
+    const secName = String(row.kategori || '').trim() || 'Lainnya';
+    const key = normKey(secName);
+    if (!map.has(key)) {
+      const prg = getProgramByName(secName);
+      const sec = {
+        key,
+        name: secName,
+        color: prg?.color || '#334155',
+        isPrivatLike: /privat|online/i.test(secName),
+        rows: []
+      };
+      map.set(key, sec);
+      sections.push(sec);
+    }
+    map.get(key).rows.push(row);
+  });
+  return sections;
+}
+
 function getScheduleGroupRows(sessions, readOnly) {
   const rowMap = new Map();
 
   sessions.forEach(s => {
     const klp = resolveKelompok(s);
     const label = klp ? klp.Nama_Kelompok : (s.Kelas_Kelompok || 'Tanpa Kelompok');
-    const key = klp ? `ID:${schedIdKey(klp.ID_Kelompok)}` : `NM:${normKey(label)}`;
+    const key = klp ? `ID:${klp.ID_Kelompok}` : `NM:${normKey(label)}`;
     if (!rowMap.has(key)) {
       rowMap.set(key, {
         key,
@@ -586,7 +627,7 @@ function getScheduleGroupRows(sessions, readOnly) {
       .filter(k => k.Status !== 'Nonaktif')
       .filter(k => !STATE.filters.kategori || normKey(k.Program) === normKey(STATE.filters.kategori))
       .forEach(k => {
-        const key = `ID:${schedIdKey(k.ID_Kelompok)}`;
+        const key = `ID:${k.ID_Kelompok}`;
         if (!rowMap.has(key)) {
           rowMap.set(key, {
             key,
@@ -605,6 +646,8 @@ function getScheduleGroupRows(sessions, readOnly) {
   }
 
   return Array.from(rowMap.values()).sort((a, b) => {
+    const idxDiff = getProgramSortIndex(a.kategori) - getProgramSortIndex(b.kategori);
+    if (idxDiff !== 0) return idxDiff;
     const catCmp = String(a.kategori || '').localeCompare(String(b.kategori || ''));
     if (catCmp !== 0) return catCmp;
     return compareClassName(a.kelas, b.kelas);
@@ -650,6 +693,8 @@ function buildScheduleStudentRosterHTML(curW, sessions, { forExport = false, sho
     return `<div style="padding:24px; text-align:center; color:#94a3b8; font-size:12px; border:1px dashed #cbd5e1; border-radius:12px;">Belum ada kelompok pada filter jadwal minggu ini.</div>`;
   }
 
+  const sections = groupRowsByProgramSection(groups);
+
   const renderGroupBox = (g) => {
     const prg = getProgramByName(g.kategori);
     const prgColor = prg?.color || '#475569';
@@ -671,10 +716,9 @@ function buildScheduleStudentRosterHTML(curW, sessions, { forExport = false, sho
           <div style="min-width:0;">
             <div style="font-size:12px; font-weight:800; color:#0f172a; line-height:1.25; word-break:break-word;">${esc(g.kelas)}</div>
             <div style="margin-top:2px; line-height:1.3;">
-              ${g.kategori ? `<span style="display:inline-block; padding:1px 6px; border-radius:4px; font-size:9px; font-weight:700; color:#ffffff; background:${esc(prgColor)}; margin-right:4px;">${esc(g.kategori)}</span>` : ''}
               <span style="font-size:10px; font-weight:700; color:#475569;">${g.members.length} siswa</span>
+              ${g.weekMapels.length ? `<span style="font-size:9.5px; color:#64748b; font-weight:600;"> • ${esc(g.weekMapels.join(', '))}</span>` : ''}
             </div>
-            ${g.weekMapels.length ? `<div style="font-size:9.5px; color:#64748b; font-weight:600; margin-top:2px;">Mapel: ${esc(g.weekMapels.join(', '))}</div>` : ''}
           </div>
           ${editBtnHtml}
         </div>
@@ -686,33 +730,54 @@ function buildScheduleStudentRosterHTML(curW, sessions, { forExport = false, sho
   };
 
   if (forExport) {
-    const cols = groups.length <= 2 ? groups.length : (groups.length === 3 ? 3 : 4);
-    const colWidth = `${(100 / cols).toFixed(2)}%`;
-    let trs = '';
-    for (let i = 0; i < groups.length; i += cols) {
-      let tds = '';
-      for (let c = 0; c < cols; c++) {
-        const g = groups[i + c];
-        tds += `<td style="width:${colWidth}; vertical-align:top; padding:4px; box-sizing:border-box;">${g ? renderGroupBox(g) : ''}</td>`;
+    const sectionsHtml = sections.map(sec => {
+      const cols = sec.rows.length <= 2 ? sec.rows.length : (sec.rows.length === 3 ? 3 : 4);
+      const colWidth = `${(100 / cols).toFixed(2)}%`;
+      let trs = '';
+      for (let i = 0; i < sec.rows.length; i += cols) {
+        let tds = '';
+        for (let c = 0; c < cols; c++) {
+          const g = sec.rows[i + c];
+          tds += `<td style="width:${colWidth}; vertical-align:top; padding:4px; box-sizing:border-box;">${g ? renderGroupBox(g) : ''}</td>`;
+        }
+        trs += `<tr>${tds}</tr>`;
       }
-      trs += `<tr>${tds}</tr>`;
-    }
+      return `
+        <div style="margin-top:10px;">
+          <div style="background:${esc(sec.color)}; color:#ffffff; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; margin-bottom:6px;">
+            ${esc(sec.name)} <span style="opacity:0.85; font-weight:600;">(${sec.rows.length} kelompok)</span>
+          </div>
+          <table style="width:100%; border-collapse:collapse; table-layout:fixed; margin:-4px;">
+            <tbody>${trs}</tbody>
+          </table>
+        </div>
+      `;
+    }).join('');
+
     return `
       <div style="margin-top:14px; padding-top:12px; border-top:2px dashed #cbd5e1;">
-        <div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:6px;">
+        <div style="font-size:13px; font-weight:800; color:#0f172a; margin-bottom:4px;">
           Daftar Siswa per Kelompok (${groups.length} kelas)
           <span style="font-size:10px; font-weight:600; color:#64748b; margin-left:6px;">(Label biru = mapel khusus)</span>
         </div>
-        <table style="width:100%; border-collapse:collapse; table-layout:fixed; margin:-4px;">
-          <tbody>${trs}</tbody>
-        </table>
+        ${sectionsHtml}
       </div>
     `;
   }
 
   return `
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-      ${groups.map(g => renderGroupBox(g)).join('')}
+    <div class="space-y-4">
+      ${sections.map(sec => `
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between px-3 py-1.5 rounded-xl text-white text-xs font-extrabold tracking-wider uppercase" style="background:${esc(sec.color)};">
+            <span>${esc(sec.name)}</span>
+            <span class="text-[11px] font-bold opacity-90">${sec.rows.length} kelompok</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            ${sec.rows.map(g => renderGroupBox(g)).join('')}
+          </div>
+        </div>
+      `).join('')}
     </div>
   `;
 }
@@ -731,126 +796,160 @@ function openEmptySlotFromBtn(btn) {
 
 function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = false, allWeekSessions = null } = {}) {
   const pgjMap = {};
-  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[schedIdKey(p.ID_Pengajar)] = p; });
+  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[p.ID_Pengajar] = p; });
   const rngMap = {};
-  (STATE.data?.Ruangan || []).forEach(r => { rngMap[schedIdKey(r.ID_Ruangan)] = r; });
+  (STATE.data?.Ruangan || []).forEach(r => { rngMap[r.ID_Ruangan] = r; });
 
   const visibleDays = schedGetVisibleDays();
+  const totalCols = visibleDays.length + 1;
   const validationPool = Array.isArray(allWeekSessions) ? allWeekSessions : sessions;
   const rows = getScheduleGroupRows(sessions, readOnly || forExport);
   if (rows.length === 0) {
     return `<div class="py-12 text-center text-sm text-slate-400">Belum ada jadwal pada minggu ini.${!readOnly && !forExport ? ' Klik <b>Tambah Sesi</b> atau buat <b>Kelompok Belajar</b> terlebih dahulu.' : ''}</div>`;
   }
 
+  const sections = groupRowsByProgramSection(rows);
   const thStickyCls = forExport ? '' : 'sticky left-0 z-[2]';
   const tdStickyCls = forExport ? '' : 'sticky left-0 z-[1]';
   const dayColWidth = `${(86 / visibleDays.length).toFixed(4)}%`;
 
-  const headerRows = visibleDays.map(h => {
+  const buildDayHeaderCells = () => visibleDays.map(h => {
     const ymd = curW.datesByHari[h];
     const isToday = !forExport && ymd === toYMD(new Date());
     if (forExport) {
       return `<th style="border:1px solid #cbd5e1; padding:8px 5px; text-align:center; background:#f1f5f9; color:#0f172a; vertical-align:middle;">
-        <div style="font-size:12px; font-weight:800; line-height:1.2;">${h}</div>
+        <div style="font-size:12px; font-weight:800; line-height:1.2;">${h.toUpperCase()}</div>
         <div style="font-size:10px; font-weight:600; color:#475569; margin-top:2px;">${esc(formatShortDate(ymd))}</div>
       </th>`;
     }
     return `<th class="border border-slate-300 px-2 py-2.5 text-center min-w-[125px] ${isToday ? 'bg-brand text-white' : 'bg-slate-100 text-slate-800'}">
-      <div class="text-xs font-extrabold">${h}</div>
+      <div class="text-xs font-extrabold uppercase">${h}</div>
       <div class="text-[10px] font-semibold ${isToday ? 'opacity-90' : 'text-slate-500'}">${esc(formatShortDate(ymd))}</div>
     </th>`;
   }).join('');
 
-  const bodyRows = rows.map(row => {
-    const prg = getProgramByName(row.kategori);
-    const prgColor = prg?.color || '#475569';
-    const cells = visibleDays.map(h => {
-      const ymd = curW.datesByHari[h];
-      const list = row.sessions
-        .filter(s => sessionMatchesDay(s, ymd, h))
-        .sort((a, b) => String(a.Jam_Mulai || '').localeCompare(String(b.Jam_Mulai || '')));
+  const buildSectionBodyHTML = (sec, secIdx) => {
+    const prgColor = sec.color;
+    const firstColLabel = sec.isPrivatLike ? 'NAMA' : 'KELAS';
 
-      const cardsHtml = list.map(s => {
-        const pgj = pgjMap[schedIdKey(s.ID_Pengajar)];
-        const rng = rngMap[schedIdKey(s.ID_Ruangan)];
-        const isLibur = s.Status_Sesi === 'Kosong / Libur';
-        const isDone = s.Status_Sesi === 'Selesai';
-        const bg = isLibur ? '#e2e8f0' : (pgj?.Warna_Hex || '#cbd5e1');
-        const fg = isLibur ? '#475569' : getContrastColor(bg);
-        const isDraft = !forExport && isSesiDraft(s.ID_Sesi);
-        const isSyncing = !forExport && schedIsSesiSyncing(s.ID_Sesi);
-        const val = (!forExport && !readOnly && !isLibur) ? evaluateSessionValidation(s, validationPool) : { level: 'green', errors: [] };
-        const jamStr = schedFormatTimeRange(s.Jam_Mulai, s.Jam_Selesai);
+    // Banner pembatas per program (REGULER SD, REGULER SMP, REGULER SMA, PRIVAT, KELAS ONLINE)
+    const dividerRow = forExport
+      ? `<tr>
+          <td colspan="${totalCols}" style="border:1px solid #cbd5e1; border-top:${secIdx > 0 ? '4px solid #ffffff' : '1px solid #cbd5e1'}; padding:7px 10px; background:${esc(prgColor)}; color:#ffffff; text-align:center; font-size:12px; font-weight:800; letter-spacing:0.08em; text-transform:uppercase;">
+            ${esc(sec.name)} <span style="font-size:10px; font-weight:600; opacity:0.9;">(${sec.rows.length} ${sec.isPrivatLike ? 'siswa/kelas' : 'kelas'})</span>
+          </td>
+        </tr>`
+      : `<tr>
+          <td colspan="${totalCols}" class="border border-slate-300 px-3 py-2 text-center text-xs font-extrabold tracking-widest uppercase text-white" style="background:${esc(prgColor)};">
+            ${esc(sec.name)} <span class="ml-1.5 text-[10px] font-bold opacity-85">(${sec.rows.length} ${sec.isPrivatLike ? 'siswa/kelas' : 'kelas'})</span>
+          </td>
+        </tr>`;
+
+    // Ulangi header hari di tiap pergantian seksi ke-2 dst agar mudah dibaca
+    const repeatHeaderRow = secIdx > 0
+      ? (forExport
+          ? `<tr>
+              <th style="border:1px solid #cbd5e1; padding:7px 8px; background:#f1f5f9; color:#0f172a; font-size:11px; font-weight:800; text-align:left;">${firstColLabel}</th>
+              ${buildDayHeaderCells()}
+            </tr>`
+          : `<tr>
+              <th class="border border-slate-300 px-3 py-2 bg-slate-100 text-slate-800 text-xs font-extrabold ${thStickyCls} min-w-[155px]">${firstColLabel}</th>
+              ${buildDayHeaderCells()}
+            </tr>`)
+      : '';
+
+    const dataRows = sec.rows.map(row => {
+      const cells = visibleDays.map(h => {
+        const ymd = curW.datesByHari[h];
+        const list = row.sessions
+          .filter(s => s.Tanggal === ymd || (!s.Tanggal && s.Hari === h))
+          .sort((a, b) => (a.Jam_Mulai || '').localeCompare(b.Jam_Mulai || ''));
+
+        const cardsHtml = list.map(s => {
+          const pgj = pgjMap[s.ID_Pengajar];
+          const rng = rngMap[s.ID_Ruangan];
+          const isLibur = s.Status_Sesi === 'Kosong / Libur';
+          const isDone = s.Status_Sesi === 'Selesai';
+          const bg = isLibur ? '#e2e8f0' : (pgj?.Warna_Hex || '#cbd5e1');
+          const fg = isLibur ? '#475569' : getContrastColor(bg);
+          const isDraft = !forExport && isSesiDraft(s.ID_Sesi);
+          const isSyncing = !forExport && schedIsSesiSyncing(s.ID_Sesi);
+          const val = (!forExport && !readOnly && !isLibur) ? evaluateSessionValidation(s, validationPool) : { level: 'green', errors: [] };
+          const jamStr = schedFormatTimeRange(s.Jam_Mulai, s.Jam_Selesai);
+
+          if (forExport) {
+            return `<div style="border-radius:7px; padding:6px 5px; margin-bottom:4px; text-align:center; background:${esc(bg)}; color:${fg}; border:1px solid rgba(0,0,0,0.08); line-height:1.25; word-break:break-word; box-sizing:border-box;">
+              <div style="font-size:11px; font-weight:800; ${isLibur ? 'text-decoration:line-through;' : ''}">${esc(s.Mapel)}</div>
+              <div style="font-size:10px; font-weight:600; margin-top:1px;">${esc(jamStr)}</div>
+              ${pgj ? `<div style="font-size:9.5px; font-weight:700; margin-top:1px;">${esc(pgj.Nama)}</div>` : ''}
+              ${rng ? `<div style="margin-top:3px;"><span style="display:inline-block; font-size:9px; font-weight:700; padding:1px 6px; border-radius:4px; background:rgba(0,0,0,0.14); color:${fg};">${esc(rng.Nama_Ruang)}</span></div>` : ''}
+            </div>`;
+          }
+
+          return `<div ${readOnly ? '' : `onclick="openSesiModal('${escJsAttr(s.ID_Sesi)}')"`}
+            title="${esc(s.Mapel)} (${esc(jamStr)})${pgj ? ` • ${esc(pgj.Nama)}` : ''}${val.errors?.length ? ` | BENTROK: ${esc(val.errors.join('; '))}` : ''}"
+            class="schedule-cell relative rounded-lg p-1.5 text-center ${readOnly ? '' : 'cursor-pointer'}"
+            style="background:${esc(bg)}; color:${fg}; ${isDraft ? 'outline:2px dashed #0f172a; outline-offset:-2px;' : (isSyncing ? 'opacity:0.85;' : '')}">
+            ${val.level === 'red' ? `<span class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[9px] font-extrabold flex items-center justify-center shadow-xs">!</span>` : ''}
+            <div class="text-[11px] font-extrabold leading-tight ${isLibur ? 'line-through' : ''}">${esc(s.Mapel)}</div>
+            <div class="text-[10px] opacity-90 font-medium">${esc(jamStr)}</div>
+            ${pgj ? `<div class="text-[9px] font-bold opacity-90 truncate">${esc(pgj.Nama)}</div>` : ''}
+            <div class="flex flex-wrap items-center justify-center gap-0.5 mt-0.5">
+              ${rng ? `<span class="text-[9px] font-bold px-1.5 rounded bg-black/15">${esc(rng.Nama_Ruang)}</span>` : ''}
+              ${isDone ? `<span class="text-[9px] font-bold px-1 rounded bg-white/30">✓</span>` : ''}
+              ${isDraft ? `<span class="text-[9px] font-extrabold px-1 rounded bg-white/40">• Draft</span>` : ''}
+              ${isSyncing ? `<span class="text-[9px] font-extrabold px-1 rounded bg-white/40">Sync...</span>` : ''}
+            </div>
+          </div>`;
+        }).join('');
+
+        const addBtn = (!readOnly && !forExport) ? `
+          <button type="button" onclick="openEmptySlotFromBtn(this)"
+            data-tgl="${esc(ymd)}" data-hari="${esc(h)}"
+            data-klp-id="${esc(row.idKelompok)}" data-kelas="${esc(row.kelas)}"
+            data-kat="${esc(row.kategori)}" data-pgj="${esc(row.defaultPengajar)}"
+            data-rng="${esc(row.defaultRuangan)}"
+            class="empty-slot-btn w-full rounded-lg border border-dashed border-transparent hover:border-slate-300 text-slate-300 text-[11px] font-bold transition ${list.length ? 'py-0.5 mt-1' : 'py-4'}">
+            +
+          </button>` : '';
 
         if (forExport) {
-          return `<div style="border-radius:7px; padding:6px 5px; margin-bottom:4px; text-align:center; background:${esc(bg)}; color:${fg}; border:1px solid rgba(0,0,0,0.08); line-height:1.25; word-break:break-word; box-sizing:border-box;">
-            <div style="font-size:11px; font-weight:800; ${isLibur ? 'text-decoration:line-through;' : ''}">${esc(s.Mapel)}</div>
-            <div style="font-size:10px; font-weight:600; margin-top:1px;">${esc(jamStr)}</div>
-            ${pgj ? `<div style="font-size:9.5px; font-weight:700; margin-top:1px;">${esc(pgj.Nama)}</div>` : ''}
-            ${rng ? `<div style="margin-top:3px;"><span style="display:inline-block; font-size:9px; font-weight:700; padding:1px 6px; border-radius:4px; background:rgba(0,0,0,0.14); color:${fg};">${esc(rng.Nama_Ruang)}</span></div>` : ''}
-          </div>`;
+          return `<td style="border:1px solid #cbd5e1; padding:5px 4px; vertical-align:top; background:#ffffff;">${cardsHtml}</td>`;
         }
-
-        return `<div ${readOnly ? '' : `data-sesi-id="${esc(s.ID_Sesi)}" onclick="openSesiModal(this.dataset.sesiId)"`}
-          title="${esc(s.Mapel)} (${esc(jamStr)})${pgj ? ` • ${esc(pgj.Nama)}` : ''}${val.errors?.length ? ` | BENTROK: ${esc(val.errors.join('; '))}` : ''}"
-          class="schedule-cell relative rounded-lg p-1.5 text-center ${readOnly ? '' : 'cursor-pointer'}"
-          style="background:${esc(bg)}; color:${fg}; ${isDraft ? 'outline:2px dashed #0f172a; outline-offset:-2px;' : (isSyncing ? 'opacity:0.85;' : '')}">
-          ${val.level === 'red' ? `<span class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[9px] font-extrabold flex items-center justify-center shadow-xs">!</span>` : ''}
-          <div class="text-[11px] font-extrabold leading-tight ${isLibur ? 'line-through' : ''}">${esc(s.Mapel)}</div>
-          <div class="text-[10px] opacity-90 font-medium">${esc(jamStr)}</div>
-          ${pgj ? `<div class="text-[9px] font-bold opacity-90 truncate">${esc(pgj.Nama)}</div>` : ''}
-          <div class="flex flex-wrap items-center justify-center gap-0.5 mt-0.5">
-            ${rng ? `<span class="text-[9px] font-bold px-1.5 rounded bg-black/15">${esc(rng.Nama_Ruang)}</span>` : ''}
-            ${isDone ? `<span class="text-[9px] font-bold px-1 rounded bg-white/30">✓</span>` : ''}
-            ${isDraft ? `<span class="text-[9px] font-extrabold px-1 rounded bg-white/40">• Draft</span>` : ''}
-            ${isSyncing ? `<span class="text-[9px] font-extrabold px-1 rounded bg-white/40">Sync...</span>` : ''}
-          </div>
-        </div>`;
+        return `<td class="border border-slate-200 p-1.5 align-top bg-white">
+          <div class="space-y-1">${cardsHtml}${addBtn}</div>
+        </td>`;
       }).join('');
 
-      const addBtn = (!readOnly && !forExport) ? `
-        <button type="button" onclick="openEmptySlotFromBtn(this)"
-          data-tgl="${esc(ymd)}" data-hari="${esc(h)}"
-          data-klp-id="${esc(row.idKelompok)}" data-kelas="${esc(row.kelas)}"
-          data-kat="${esc(row.kategori)}" data-pgj="${esc(row.defaultPengajar)}"
-          data-rng="${esc(row.defaultRuangan)}"
-          class="empty-slot-btn w-full rounded-lg border border-dashed border-transparent hover:border-slate-300 text-slate-300 text-[11px] font-bold transition ${list.length ? 'py-0.5 mt-1' : 'py-4'}">
-          +
-        </button>` : '';
-
       if (forExport) {
-        return `<td style="border:1px solid #cbd5e1; padding:5px 4px; vertical-align:top; background:#ffffff;">${cardsHtml}</td>`;
+        return `
+          <tr>
+            <td style="border:1px solid #cbd5e1; border-left:4px solid ${esc(prgColor)}; padding:8px 8px; background:#f8fafc; vertical-align:top; word-break:break-word;">
+              <div style="font-size:12px; font-weight:800; color:#0f172a; line-height:1.25;">${esc(row.kelas)}</div>
+            </td>
+            ${cells}
+          </tr>
+        `;
       }
-      return `<td class="border border-slate-200 p-1.5 align-top bg-white">
-        <div class="space-y-1">${cardsHtml}${addBtn}</div>
-      </td>`;
-    }).join('');
 
-    if (forExport) {
       return `
         <tr>
-          <td style="border:1px solid #cbd5e1; padding:8px 8px; background:#f8fafc; vertical-align:top; word-break:break-word;">
-            <div style="font-size:12px; font-weight:800; color:#0f172a; line-height:1.25;">${esc(row.kelas)}</div>
-            ${row.kategori ? `<div style="margin-top:4px;"><span style="display:inline-block; padding:2px 6px; border-radius:4px; font-size:9px; font-weight:700; color:#ffffff; background:${esc(prgColor)};">${esc(row.kategori)}</span></div>` : ''}
+          <td class="border border-slate-300 px-3 py-2 bg-slate-50/90 align-top ${tdStickyCls} min-w-[155px]" style="border-left:4px solid ${esc(prgColor)};">
+            <div class="text-xs font-extrabold text-slate-900 leading-tight">${esc(row.kelas)}</div>
+            <div class="flex flex-wrap items-center gap-1 mt-1">
+              ${!readOnly && row.memberCount > 0 ? `<span class="text-[10px] text-slate-500 font-semibold">${row.memberCount} siswa</span>` : ''}
+            </div>
           </td>
           ${cells}
         </tr>
       `;
-    }
+    }).join('');
 
-    return `
-      <tr>
-        <td class="border border-slate-300 px-3 py-2 bg-slate-50/80 align-top ${tdStickyCls} min-w-[155px]">
-          <div class="text-xs font-extrabold text-slate-900 leading-tight">${esc(row.kelas)}</div>
-          <div class="flex flex-wrap items-center gap-1 mt-1">
-            ${row.kategori ? `<span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-bold text-white" style="background:${esc(prgColor)}">${esc(row.kategori)}</span>` : ''}
-            ${!readOnly && row.memberCount > 0 ? `<span class="text-[10px] text-slate-500 font-semibold">${row.memberCount} siswa</span>` : ''}
-          </div>
-        </td>
-        ${cells}
-      </tr>
-    `;
-  }).join('');
+    return dividerRow + repeatHeaderRow + dataRows;
+  };
+
+  const firstHeaderTitle = sections[0]?.isPrivatLike ? 'NAMA' : 'KELAS';
+  const bodyAllHTML = sections.map((sec, i) => buildSectionBodyHTML(sec, i)).join('');
 
   if (forExport) {
     return `
@@ -862,12 +961,12 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
         <thead>
           <tr>
             <th style="border:1px solid #cbd5e1; padding:8px 8px; background:#f1f5f9; color:#0f172a; font-size:12px; font-weight:800; text-align:left;">
-              Kelompok / Kelas
+              ${firstHeaderTitle}
             </th>
-            ${headerRows}
+            ${buildDayHeaderCells()}
           </tr>
         </thead>
-        <tbody>${bodyRows}</tbody>
+        <tbody>${bodyAllHTML}</tbody>
       </table>
     `;
   }
@@ -877,12 +976,12 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
       <thead>
         <tr>
           <th class="border border-slate-300 px-3 py-2.5 bg-slate-100 text-slate-800 text-xs font-extrabold ${thStickyCls} min-w-[155px]">
-            Kelompok / Kelas
+            ${firstHeaderTitle}
           </th>
-          ${headerRows}
+          ${buildDayHeaderCells()}
         </tr>
       </thead>
-      <tbody>${bodyRows}</tbody>
+      <tbody>${bodyAllHTML}</tbody>
     </table>
   `;
 }
