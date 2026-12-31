@@ -28,16 +28,16 @@
   <div id="app" class="min-h-screen"></div>
 
   <!-- Modal Container (Bottom Sheet di HP, Centered Modal di Desktop) -->
-  <div id="modal-root" class="fixed inset-0 z-50 hidden items-end md:items-center justify-center bg-slate-900/50 p-0 md:p-4 overflow-y-auto"></div>
+  <div id="modal-root" class="fixed inset-0 z-50 hidden items-end md:items-center justify-center bg-slate-900/60 backdrop-blur-[2px] p-0 md:p-4 overflow-y-auto"></div>
 
   <!-- Drawer Slide-Up Menu Lainnya (Khusus Admin Mobile) -->
-  <div id="mobile-drawer-root" class="fixed inset-0 z-40 hidden items-end justify-center bg-slate-900/50 md:hidden"></div>
+  <div id="mobile-drawer-root" class="fixed inset-0 z-40 hidden items-end justify-center bg-slate-900/50 backdrop-blur-[1px] md:hidden"></div>
 
   <!-- Offscreen Host untuk Export PNG/PDF Anti-Gepeng -->
   <div id="export-offscreen-host"></div>
 
   <!-- Loading Overlay -->
-  <div id="loading-overlay" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-900/40">
+  <div id="loading-overlay" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-900/40 backdrop-blur-[2px]">
     <div class="bg-white rounded-2xl shadow-xl px-6 py-5 flex items-center gap-4 border border-slate-100">
       <div class="w-7 h-7 border-4 border-t-transparent rounded-full animate-spin" style="border-color: var(--brand); border-top-color: transparent;"></div>
       <div>
@@ -58,11 +58,26 @@
 
   <!-- Bootstrap Aplikasi -->
   <script>
-    document.getElementById('modal-root').addEventListener('click', (e) => {
-      if (e.target.id === 'modal-root') closeModal();
-    });
+    const modalRoot = document.getElementById('modal-root');
+    if (modalRoot) {
+      modalRoot.addEventListener('click', (e) => {
+        if (e.target.id === 'modal-root' && typeof closeModal === 'function') closeModal();
+      });
+    }
 
-    initApp();
+    if (typeof initApp === 'function') {
+      initApp();
+    } else {
+      document.getElementById('app').innerHTML = `
+        <div class="min-h-screen flex items-center justify-center p-4 bg-slate-50">
+          <div class="bg-white rounded-3xl border border-slate-200 shadow-lg p-7 max-w-md w-full text-center space-y-4">
+            <h2 class="text-lg font-extrabold text-slate-900">Gagal Memuat Aplikasi</h2>
+            <p class="text-sm text-slate-600">Sebagian berkas skrip gagal dimuat. Periksa koneksi internet Anda lalu muat ulang halaman.</p>
+            <button onclick="location.reload()" class="px-5 py-2.5 rounded-xl bg-blue-700 text-white text-sm font-bold">Muat Ulang</button>
+          </div>
+        </div>
+      `;
+    }
   </script>
 </body>
 </html>
