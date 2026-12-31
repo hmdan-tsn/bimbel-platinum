@@ -1,7 +1,7 @@
 /**
  * =========================================================================
  * BIMBEL PLATINUM — SHELL (INIT, LOGIN, PUBLIK, NAVIGASI, PROFIL & DASHBOARD)
- * Versi Revisi Tahap 3 — Selaras Code.gs V2.2 & app-core.js
+ * Versi Revisi Final Selaras Code.gs V2.2, app-core.js & app-admin.js (Hardened)
  * =========================================================================
  */
 
@@ -20,6 +20,7 @@ const TAB_META = {
 
 const DRAWER_ADMIN_TABS = ['rekap', 'fee', 'murid', 'kelompok', 'master', 'pengaturan'];
 let _isManualRefreshing = false;
+let _isPublicReloading = false;
 
 function safeCreateIcons() {
   if (window.lucide) window.lucide.createIcons();
@@ -43,11 +44,33 @@ function shellFormatTimeRange(start, end) {
   return `${start || ''}–${end || ''}`;
 }
 
+function isScheduleOlderForCleanup(ymd) {
+  if (typeof isDateOlderThanDays === 'function') return isDateOlderThanDays(ymd, 95);
+  if (typeof isOlderThan90Days === 'function') return isOlderThan90Days(ymd);
+  return false;
+}
+
+function isStudentNeedCompleteForDashboard(m) {
+  if (!m) return false;
+  if (String(m.Preferensi_Waktu || '').toUpperCase().includes('PERLU DILENGKAPI')) return true;
+  if (m.Skema_Biaya === 'Per Pertemuan' && Number(m.Tarif_Default || 0) === 0) {
+    const hasGroupTarif = getKelompokOfMurid(m.ID_Murid).some(
+      g => g.Status !== 'Nonaktif'
+        && g.Skema_Biaya_Kelompok
+        && g.Skema_Biaya_Kelompok !== 'Ikut Murid'
+        && Number(g.Tarif_Kelompok || 0) > 0
+    );
+    return !hasGroupTarif;
+  }
+  return false;
+}
+
 function resetUserFilters() {
   const today = new Date();
   const todayDay = getHariName(today);
+  const showSunday = typeof isSundayVisible === 'function' ? isSundayVisible() : false;
   STATE.filters.weekKey = getCurrentWeekObj().key;
-  STATE.filters.mobileScheduleDay = todayDay === 'Minggu' ? 'Senin' : todayDay;
+  STATE.filters.mobileScheduleDay = (todayDay === 'Minggu' && !showSunday) ? 'Senin' : todayDay;
   STATE.filters.pengajar = '';
   STATE.filters.kategori = '';
   STATE.filters.kelas = '';
@@ -302,6 +325,7 @@ function logout() {
     STATE.currentTab = 'dashboard';
     resetUserFilters();
     closeMobileDrawer();
+    applyTheme(savedSetting?.Theme_Color || '#1d4ed8');
     renderLoginPage();
   };
 
@@ -445,10 +469,11 @@ function renderPublicSchedulePage() {
   const pgjList = (STATE.data?.Pengajar || []).filter(p => p.Status !== 'Nonaktif');
   const showSunday = typeof isSundayVisible === 'function' ? isSundayVisible() : true;
   const timeFmt = typeof getTimeFormat === 'function' ? getTimeFormat() : '24h';
+  const sundayYmd = curW.datesByHari?.['Minggu'] || '';
   const hiddenSundayCount = !showSunday
     ? filteredSessions.filter(s => {
         const tgl = normYmdKey(s.Tanggal);
-        return tgl === curW.datesByHari['Minggu'] || (!tgl && s.Hari === 'Minggu');
+        return (sundayYmd && tgl === sundayYmd) || (!tgl && s.Hari === 'Minggu');
       }).length
     : 0;
 
@@ -555,6 +580,8 @@ function renderPublicSchedulePage() {
 }
 
 async function reloadPublicSchedule() {
+  if (_isPublicReloading) return;
+  _isPublicReloading = true;
   try {
     STATE.data = await apiGetPublic();
     applyTheme(STATE.data?.Setting?.Theme_Color || '#1d4ed8');
@@ -563,6 +590,8 @@ async function reloadPublicSchedule() {
     showToast('Jadwal publik diperbarui!');
   } catch (e) {
     showToast(e.message, 'error');
+  } finally {
+    _isPublicReloading = false;
   }
 }
 
@@ -762,6 +791,11 @@ function switchTab(tab) {
   if (!allowed.includes(tab)) {
     return showToast('Menu ini hanya dapat diakses oleh Admin.', 'warning');
   }
+  // Reset preview warna tema jika keluar dari Pengaturan tanpa menyimpan
+  if (STATE.currentTab === 'pengaturan' && tab !== 'pengaturan') {
+    const savedTheme = STATE.data?.Setting?.Theme_Color;
+    if (savedTheme) applyTheme(savedTheme);
+  }
   STATE.currentTab = tab;
   closeMobileDrawer();
 
@@ -926,7 +960,7 @@ function openMyProfileModal() {
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Password Baru <span class="font-normal text-slate-400">(kosongkan jika tidak diubah, min. 4 karakter)</span></label>
-          <input type="password" name="Password" minlength="4" placeholder="••••••" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
+          <input type="password" name="Password" minlength="4" autocomplete="new-password" placeholder="••••••" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
         </div>
         <div class="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
           <button type="button" onclick="closeModal(); logout();" class="px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-bold flex items-center gap-1.5">
@@ -947,15 +981,18 @@ function openMyProfileModal() {
     if (submitBtn?.disabled) return;
 
     const fd = Object.fromEntries(new FormData(e.target).entries());
-    const nextNama = fd.Nama_Tampil.trim();
+    const nextNama = String(fd.Nama_Tampil || '').trim();
+    const rawPwd = String(fd.Password || '');
+    const nextPwd = rawPwd.trim();
+
     if (!nextNama) return showToast('Nama tampil wajib diisi.', 'warning');
-    if (fd.Password && fd.Password.trim().length < 4) {
+    if (rawPwd.length > 0 && nextPwd.length < 4) {
       return showToast('Password baru minimal 4 karakter (bukan spasi saja).', 'warning');
     }
 
     if (submitBtn) submitBtn.disabled = true;
     const payload = { ID_User: u.ID_User, Nama_Tampil: nextNama };
-    if (fd.Password) payload.Password = fd.Password;
+    if (nextPwd) payload.Password = nextPwd;
 
     try {
       await apiPost('upsertRow', { sheet: 'Users', data: payload, actor: STATE.user.Nama_Tampil });
@@ -978,12 +1015,16 @@ function openMyProfileModal() {
 
 async function handleAvatarUpload(file, idUser, source = 'profile') {
   if (!file) return;
-  if (file.type && !file.type.startsWith('image/')) {
+  if (!String(file.type || '').startsWith('image/')) {
     return showToast('File harus berupa gambar (JPG, PNG, atau WebP).', 'warning');
   }
   try {
     showLoading(true, 'Mengompres & mengunggah foto...');
-    const comp = await compressImageFile(file, { maxSize: 360, quality: 0.8 });
+    let comp = await compressImageFile(file, { maxSize: 320, quality: 0.8, keepPng: false });
+    const estLen = String(comp?.base64Data || '').length + String(comp?.mimeType || '').length + 16;
+    if (estLen > 46000) {
+      comp = await compressImageFile(file, { maxSize: 220, quality: 0.72, keepPng: false });
+    }
     const targetUser = (STATE.data?.Users || []).find(u => sameId(u.ID_User, idUser))
       || (sameId(STATE.user?.ID_User, idUser) ? STATE.user : null);
 
@@ -1010,25 +1051,32 @@ async function handleAvatarUpload(file, idUser, source = 'profile') {
   }
 }
 
-async function handleAvatarDelete(idUser, source = 'profile') {
-  const targetUser = (STATE.data?.Users || []).find(u => sameId(u.ID_User, idUser))
-    || (sameId(STATE.user?.ID_User, idUser) ? STATE.user : null);
-  try {
-    await apiPost('deleteAsset', {
-      type: 'avatar',
-      targetId: idUser,
-      fileId: targetUser?.Foto_File_ID || '',
-      actor: STATE.user.Nama_Tampil
-    });
-    await refreshData({ silent: true });
-    if (!STATE.user) return;
-    renderAppShell();
-    if (source === 'user' && typeof openUserModal === 'function') openUserModal(idUser);
-    else openMyProfileModal();
-    showToast('Foto profil dihapus.');
-  } catch (err) {
-    if (!err?.authExpired) showToast(err.message, 'error');
-  }
+function handleAvatarDelete(idUser, source = 'profile') {
+  openConfirmModal(
+    'Hapus Foto Profil?',
+    'Foto profil akan dihapus dari Google Drive dan kembali ke inisial nama.',
+    async () => {
+      const targetUser = (STATE.data?.Users || []).find(u => sameId(u.ID_User, idUser))
+        || (sameId(STATE.user?.ID_User, idUser) ? STATE.user : null);
+      try {
+        await apiPost('deleteAsset', {
+          type: 'avatar',
+          targetId: idUser,
+          fileId: targetUser?.Foto_File_ID || '',
+          actor: STATE.user.Nama_Tampil
+        });
+        await refreshData({ silent: true });
+        if (!STATE.user) return;
+        renderAppShell();
+        if (source === 'user' && typeof openUserModal === 'function') openUserModal(idUser);
+        else openMyProfileModal();
+        showToast('Foto profil dihapus.');
+      } catch (err) {
+        if (!err?.authExpired) showToast(err.message, 'error');
+      }
+    },
+    'Ya, Hapus'
+  );
 }
 
 /**
@@ -1087,7 +1135,7 @@ function renderDashboardHTML() {
       <div class="${rad} ${pad} ${styleCls} shadow-xs flex flex-wrap items-center justify-between gap-4">
         <div class="space-y-1 min-w-0">
           <p class="text-[11px] font-bold uppercase tracking-wider ${cfg.bannerStyle === 'minimal' ? 'text-brand' : 'opacity-85'}">
-            ${getWibGreeting()}, ${esc(STATE.user.Nama_Tampil)} • ${formatFullDate(todayYmd)}
+            ${esc(getWibGreeting())}, ${esc(STATE.user.Nama_Tampil)} • ${esc(formatFullDate(todayYmd))}
           </p>
           <h3 class="text-lg sm:text-xl font-extrabold leading-tight">${esc(cfg.bannerTitle)}</h3>
           <p class="text-xs sm:text-sm ${cfg.bannerStyle === 'minimal' ? 'text-slate-500' : 'opacity-90'}">${esc(cfg.bannerSubtitle)}</p>
@@ -1285,16 +1333,7 @@ function renderDashboardHTML() {
         if (draftCount > 0) {
           items.push({ tone: 'amber', text: `Ada ${draftCount} perubahan draft jadwal belum disimpan ke server.`, action: `switchTab('jadwal')`, btn: 'Buka Jadwal' });
         }
-        const needComplete = activeMurids.filter(m => {
-          if (String(m.Preferensi_Waktu || '').toUpperCase().includes('PERLU DILENGKAPI')) return true;
-          if (Number(m.Tarif_Default || 0) === 0 && m.Skema_Biaya === 'Per Pertemuan') {
-            const hasGroupTarif = getKelompokOfMurid(m.ID_Murid).some(
-              g => g.Status !== 'Nonaktif' && Number(g.Tarif_Kelompok || 0) > 0
-            );
-            return !hasGroupTarif;
-          }
-          return false;
-        });
+        const needComplete = activeMurids.filter(isStudentNeedCompleteForDashboard);
         if (needComplete.length > 0) {
           items.push({
             tone: 'amber',
@@ -1315,9 +1354,9 @@ function renderDashboardHTML() {
         if (conflictCount > 0) {
           items.push({ tone: 'rose', text: `Terdeteksi ${conflictCount} sesi berpotensi bentrok pada minggu ini!`, action: `switchTab('jadwal')`, btn: 'Audit' });
         }
-        const oldCount = sessions.filter(s => isOlderThan90Days(s.Tanggal)).length;
+        const oldCount = sessions.filter(s => isScheduleOlderForCleanup(s.Tanggal)).length;
         if (oldCount > 0) {
-          items.push({ tone: 'slate', text: `Ada ${oldCount} jadwal lebih dari 3 bulan yang bisa dibersihkan.`, action: `STATE.filters.settingTab='sistem'; switchTab('pengaturan')`, btn: 'Bersihkan' });
+          items.push({ tone: 'slate', text: `Ada ${oldCount} jadwal berusia lebih dari 95 hari (~3 bulan) yang bisa dibersihkan.`, action: `STATE.filters.settingTab='sistem'; switchTab('pengaturan')`, btn: 'Bersihkan' });
         }
         if (belumLunasCount > 0) {
           const hasBelum = bills.some(b => b.status === 'Belum');
