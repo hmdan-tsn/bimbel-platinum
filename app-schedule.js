@@ -3,7 +3,8 @@
  * BIMBEL PLATINUM — JADWAL (OPTIMISTIC SYNC), ROSTER, EXPORT, ABSENSI & REKAP
  * =========================================================================
  * Selaras 100% dengan app-core.js (format jam 12j/24j, sembunyikan Minggu,
- * natural sort kelas, mapel khusus per siswa, normalisasi ID/tanggal & cache).
+ * natural sort kelas, pembatas seksi per program, mapel khusus per siswa,
+ * normalisasi ID/tanggal & cache).
  */
 
 let _isSavingJadwalDraft = false;
@@ -558,8 +559,12 @@ function renderJadwalHTML() {
 function getProgramSortIndex(programName) {
   const key = normKey(programName);
   if (!key) return 9999;
-  const cfg = typeof getProgramConfigList === 'function' ? getProgramConfigList() : [];
-  const idx = cfg.findIndex(p => normKey(p.name) === key);
+
+  const cfg = typeof getProgramConfigList === 'function'
+    ? getProgramConfigList()
+    : (typeof getProgramNames === 'function' ? getProgramNames().map(name => ({ name })) : []);
+
+  const idx = cfg.findIndex(p => normKey(p?.name) === key);
   if (idx >= 0) return idx;
 
   const fallbackOrder = [
@@ -580,7 +585,7 @@ function groupRowsByProgramSection(rows) {
     const secName = String(row.kategori || '').trim() || 'Lainnya';
     const key = normKey(secName);
     if (!map.has(key)) {
-      const prg = getProgramByName(secName);
+      const prg = typeof getProgramByName === 'function' ? getProgramByName(secName) : null;
       const sec = {
         key,
         name: secName,
@@ -602,7 +607,7 @@ function getScheduleGroupRows(sessions, readOnly) {
   sessions.forEach(s => {
     const klp = resolveKelompok(s);
     const label = klp ? klp.Nama_Kelompok : (s.Kelas_Kelompok || 'Tanpa Kelompok');
-    const key = klp ? `ID:${klp.ID_Kelompok}` : `NM:${normKey(label)}`;
+    const key = klp ? `ID:${schedIdKey(klp.ID_Kelompok)}` : `NM:${normKey(label)}`;
     if (!rowMap.has(key)) {
       rowMap.set(key, {
         key,
@@ -627,7 +632,7 @@ function getScheduleGroupRows(sessions, readOnly) {
       .filter(k => k.Status !== 'Nonaktif')
       .filter(k => !STATE.filters.kategori || normKey(k.Program) === normKey(STATE.filters.kategori))
       .forEach(k => {
-        const key = `ID:${k.ID_Kelompok}`;
+        const key = `ID:${schedIdKey(k.ID_Kelompok)}`;
         if (!rowMap.has(key)) {
           rowMap.set(key, {
             key,
@@ -796,9 +801,9 @@ function openEmptySlotFromBtn(btn) {
 
 function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = false, allWeekSessions = null } = {}) {
   const pgjMap = {};
-  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[p.ID_Pengajar] = p; });
+  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[schedIdKey(p.ID_Pengajar)] = p; });
   const rngMap = {};
-  (STATE.data?.Ruangan || []).forEach(r => { rngMap[r.ID_Ruangan] = r; });
+  (STATE.data?.Ruangan || []).forEach(r => { rngMap[schedIdKey(r.ID_Ruangan)] = r; });
 
   const visibleDays = schedGetVisibleDays();
   const totalCols = visibleDays.length + 1;
@@ -862,12 +867,12 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
       const cells = visibleDays.map(h => {
         const ymd = curW.datesByHari[h];
         const list = row.sessions
-          .filter(s => s.Tanggal === ymd || (!s.Tanggal && s.Hari === h))
-          .sort((a, b) => (a.Jam_Mulai || '').localeCompare(b.Jam_Mulai || ''));
+          .filter(s => sessionMatchesDay(s, ymd, h))
+          .sort((a, b) => String(a.Jam_Mulai || '').localeCompare(String(b.Jam_Mulai || '')));
 
         const cardsHtml = list.map(s => {
-          const pgj = pgjMap[s.ID_Pengajar];
-          const rng = rngMap[s.ID_Ruangan];
+          const pgj = pgjMap[schedIdKey(s.ID_Pengajar)];
+          const rng = rngMap[schedIdKey(s.ID_Ruangan)];
           const isLibur = s.Status_Sesi === 'Kosong / Libur';
           const isDone = s.Status_Sesi === 'Selesai';
           const bg = isLibur ? '#e2e8f0' : (pgj?.Warna_Hex || '#cbd5e1');
@@ -886,7 +891,7 @@ function buildScheduleTableHTML(curW, sessions, { readOnly = false, forExport = 
             </div>`;
           }
 
-          return `<div ${readOnly ? '' : `onclick="openSesiModal('${escJsAttr(s.ID_Sesi)}')"`}
+          return `<div ${readOnly ? '' : `data-sesi-id="${esc(s.ID_Sesi)}" onclick="openSesiModal(this.dataset.sesiId)"`}
             title="${esc(s.Mapel)} (${esc(jamStr)})${pgj ? ` • ${esc(pgj.Nama)}` : ''}${val.errors?.length ? ` | BENTROK: ${esc(val.errors.join('; '))}` : ''}"
             class="schedule-cell relative rounded-lg p-1.5 text-center ${readOnly ? '' : 'cursor-pointer'}"
             style="background:${esc(bg)}; color:${fg}; ${isDraft ? 'outline:2px dashed #0f172a; outline-offset:-2px;' : (isSyncing ? 'opacity:0.85;' : '')}">
