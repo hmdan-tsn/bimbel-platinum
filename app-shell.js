@@ -20,6 +20,10 @@ const TAB_META = {
 const DRAWER_ADMIN_TABS = ['rekap', 'fee', 'murid', 'kelompok', 'master', 'pengaturan'];
 let _isManualRefreshing = false;
 
+function safeCreateIcons() {
+  if (window.lucide) window.lucide.createIcons();
+}
+
 function getAllowedTabsForUser() {
   const isAdmin = STATE.user?.Role === 'Admin';
   return Object.keys(TAB_META).filter(k => isAdmin || !TAB_META[k].adminOnly);
@@ -31,6 +35,11 @@ function safeDraftCount() {
 
 function safeResetDraft() {
   if (typeof resetJadwalDraftState === 'function') resetJadwalDraftState();
+}
+
+function shellFormatTimeRange(start, end) {
+  if (typeof formatTimeRange === 'function') return formatTimeRange(start, end);
+  return `${start || ''}–${end || ''}`;
 }
 
 // Lindungi draft jadwal agar tidak hilang bila tab tidak sengaja ditutup / di-reload
@@ -61,13 +70,17 @@ async function initApp() {
     return;
   }
 
-  // Cek sesi login tersimpan
+  // Cek sesi login tersimpan (kompatibel format wrapper maupun objek langsung)
   try {
     const rawSession = localStorage.getItem(STORAGE_KEY_SESSION);
     if (rawSession) {
       const parsed = JSON.parse(rawSession);
-      if (parsed && parsed.user && parsed.user.ID_User && parsed.user.authToken) {
-        STATE.user = parsed.user;
+      const u = (parsed && parsed.user) ? parsed.user : parsed;
+      if (u && u.ID_User && u.authToken) {
+        STATE.user = u;
+        if (!parsed.user) {
+          localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user: u }));
+        }
       } else {
         localStorage.removeItem(STORAGE_KEY_SESSION);
       }
@@ -113,7 +126,7 @@ async function initApp() {
     renderAppShell();
     try {
       await refreshData({ silent: true });
-      renderAppShell();
+      if (safeDraftCount() === 0) renderAppShell();
     } catch (err) {
       if (err?.authExpired) return;
       STATE.syncStatus = 'offline';
@@ -155,7 +168,7 @@ function renderFatalState(title, message, onRetry, showLoginLink = false) {
       </div>
     </div>
   `;
-  lucide.createIcons();
+  safeCreateIcons();
 }
 
 /**
@@ -177,7 +190,9 @@ async function refreshData({ silent = false, _reSyncedRole = false } = {}) {
       idPengajar: prevIdPengajar
     }, { silent });
 
-    STATE.data = data;
+    const hasDraft = safeDraftCount() > 0 && Array.isArray(STATE.data?.Jadwal_Sesi);
+    const preservedJadwal = hasDraft ? STATE.data.Jadwal_Sesi : null;
+    STATE.data = hasDraft ? { ...data, Jadwal_Sesi: preservedJadwal } : data;
 
     // Sinkronkan identitas user (termasuk Role & ID_Pengajar terbaru dari Admin)
     let roleOrLinkChanged = false;
@@ -206,19 +221,22 @@ async function refreshData({ silent = false, _reSyncedRole = false } = {}) {
       return await refreshData({ silent: true, _reSyncedRole: true });
     }
 
-    const now = new Date();
-    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    STATE.lastSyncTime = timeStr;
     STATE.syncStatus = 'synced';
-
-    try {
-      localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify({
-        userId: STATE.user.ID_User,
-        time: timeStr,
-        data
-      }));
-    } catch (e) {
-      // Abaikan jika kuota localStorage penuh
+    if (!hasDraft) {
+      if (typeof saveDataToCache === 'function') {
+        saveDataToCache();
+      } else {
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        STATE.lastSyncTime = timeStr;
+        try {
+          localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify({
+            userId: STATE.user.ID_User,
+            time: timeStr,
+            data
+          }));
+        } catch (e) {}
+      }
     }
 
     applyTheme(data?.Setting?.Theme_Color || '#1d4ed8');
@@ -261,6 +279,7 @@ async function handleManualRefresh() {
       renderAppShell();
       showToast('Data berhasil diperbarui!');
     } catch (e) {
+      if (e?.authExpired) return;
       showToast(e.message, 'error');
     } finally {
       _isManualRefreshing = false;
@@ -288,7 +307,9 @@ function logout() {
     safeResetDraft();
     localStorage.removeItem(STORAGE_KEY_SESSION);
     localStorage.removeItem(STORAGE_KEY_CACHE);
+    const savedSetting = STATE.data?.Setting ? { ...STATE.data.Setting } : null;
     STATE.user = null;
+    STATE.data = savedSetting ? { Setting: savedSetting } : null;
     STATE.currentTab = 'dashboard';
     closeMobileDrawer();
     renderLoginPage();
@@ -373,7 +394,7 @@ function renderLoginPage() {
       </div>
     </div>
   `;
-  lucide.createIcons();
+  safeCreateIcons();
 
   document.getElementById('form-login').onsubmit = async (e) => {
     e.preventDefault();
@@ -405,7 +426,7 @@ function toggleLoginPassword() {
   inp.type = isPwd ? 'text' : 'password';
   if (icon) {
     icon.setAttribute('data-lucide', isPwd ? 'eye-off' : 'eye');
-    lucide.createIcons();
+    safeCreateIcons();
   }
 }
 
@@ -420,13 +441,18 @@ function renderPublicSchedulePage() {
   const programs = Array.from(new Set((STATE.data?.Jadwal_Sesi || []).map(s => s.Kategori).filter(Boolean))).sort();
 
   const filteredSessions = (STATE.data?.Jadwal_Sesi || []).filter(s => {
-    const inWeek = s.Tanggal >= curW.startDate && s.Tanggal <= curW.endDate;
+    const inWeek = Boolean(s.Tanggal) && s.Tanggal >= curW.startDate && s.Tanggal <= curW.endDate;
     const matchPgj = !STATE.filters.pengajar || s.ID_Pengajar === STATE.filters.pengajar;
     const matchKat = !STATE.filters.kategori || s.Kategori === STATE.filters.kategori;
     return inWeek && matchPgj && matchKat;
   });
 
-  const pgjList = STATE.data?.Pengajar || [];
+  const pgjList = (STATE.data?.Pengajar || []).filter(p => p.Status !== 'Nonaktif');
+  const showSunday = typeof isSundayVisible === 'function' ? isSundayVisible() : true;
+  const timeFmt = typeof getTimeFormat === 'function' ? getTimeFormat() : '24h';
+  const hiddenSundayCount = !showSunday
+    ? filteredSessions.filter(s => s.Tanggal === curW.datesByHari['Minggu'] || (!s.Tanggal && s.Hari === 'Minggu')).length
+    : 0;
 
   document.getElementById('app').innerHTML = `
     <div class="min-h-screen bg-slate-50 pb-10">
@@ -439,11 +465,17 @@ function renderPublicSchedulePage() {
               <p class="text-[11px] text-slate-500 truncate">Jadwal Belajar Publik ${ta ? `• ${esc(ta)}` : ''}</p>
             </div>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <button onclick="reloadPublicSchedule()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button type="button" onclick="toggleTimeFormat()" title="Ubah Format Jam (24 Jam / AM-PM)" class="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[11px] font-bold flex items-center gap-1">
+              <i data-lucide="clock" class="w-3.5 h-3.5"></i> ${timeFmt === '12h' ? '12j' : '24j'}
+            </button>
+            <button type="button" onclick="toggleShowSunday()" title="Tampilkan atau sembunyikan hari Minggu" class="hidden sm:flex px-2.5 py-2 rounded-xl border text-[11px] font-bold items-center gap-1 ${showSunday ? 'bg-brand-soft border-brand-soft text-brand' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'}">
+              <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i> ${showSunday ? 'Min: Tampil' : 'Min: Libur'}
+            </button>
+            <button type="button" onclick="reloadPublicSchedule()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Muat Ulang</span>
             </button>
-            <button onclick="goToLoginFromPublic()" class="px-3.5 py-2 rounded-xl bg-brand hover-brand text-white text-xs font-bold flex items-center gap-1.5">
+            <button type="button" onclick="goToLoginFromPublic()" class="px-3.5 py-2 rounded-xl bg-brand hover-brand text-white text-xs font-bold flex items-center gap-1.5">
               <i data-lucide="log-in" class="w-3.5 h-3.5"></i> Login
             </button>
           </div>
@@ -451,35 +483,56 @@ function renderPublicSchedulePage() {
       </header>
 
       <main class="max-w-7xl mx-auto px-4 pt-5 space-y-4">
-        <div class="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm shadow-xs">
-          <div>
-            <label class="block text-[11px] font-bold text-slate-500 mb-1">Minggu</label>
-            <select onchange="STATE.filters.weekKey = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
-              ${weeks.map(w => `<option value="${w.key}" ${w.key === curW.key ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}
-            </select>
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 text-sm shadow-xs">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 mb-1">Minggu</label>
+              <select onchange="STATE.filters.weekKey = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
+                ${weeks.map(w => `<option value="${esc(w.key)}" ${w.key === curW.key ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 mb-1">Filter Program</label>
+              <select onchange="STATE.filters.kategori = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
+                <option value="">Semua Program</option>
+                ${programs.map(k => `<option value="${esc(k)}" ${STATE.filters.kategori === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 mb-1">Filter Pengajar</label>
+              <select onchange="STATE.filters.pengajar = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
+                <option value="">Semua Pengajar</option>
+                ${pgjList.map(p => `<option value="${esc(p.ID_Pengajar)}" ${STATE.filters.pengajar === p.ID_Pengajar ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
+              </select>
+            </div>
           </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-500 mb-1">Filter Program</label>
-            <select onchange="STATE.filters.kategori = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
-              <option value="">Semua Program</option>
-              ${programs.map(k => `<option value="${esc(k)}" ${STATE.filters.kategori === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
-            </select>
+
+          <div class="sm:hidden flex items-center justify-end pt-1">
+            <button type="button" onclick="toggleShowSunday()" class="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 ${showSunday ? 'bg-brand-soft border-brand-soft text-brand' : 'bg-slate-50 border-slate-200 text-slate-600'}">
+              <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i> ${showSunday ? 'Minggu: Tampil' : 'Minggu: Libur'}
+            </button>
           </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-500 mb-1">Filter Pengajar</label>
-            <select onchange="STATE.filters.pengajar = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
-              <option value="">Semua Pengajar</option>
-              ${pgjList.map(p => `<option value="${esc(p.ID_Pengajar)}" ${STATE.filters.pengajar === p.ID_Pengajar ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
-            </select>
-          </div>
+
+          ${hiddenSundayCount > 0 ? `
+            <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              <span>Ada <b>${hiddenSundayCount} sesi</b> pada hari Minggu yang sedang disembunyikan.</span>
+              <button type="button" onclick="toggleShowSunday()" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-bold">Tampilkan Minggu</button>
+            </div>
+          ` : ''}
         </div>
 
         ${pgjList.length > 0 ? `
           <div class="flex flex-wrap items-center gap-1.5 px-1">
             <span class="text-[11px] font-bold text-slate-500 mr-1">Warna Pengajar:</span>
+            <button type="button" onclick="STATE.filters.pengajar=''; renderPublicSchedulePage()" class="px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${!STATE.filters.pengajar ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}">
+              Semua
+            </button>
             ${pgjList.map(p => {
               const bg = p.Warna_Hex || '#cbd5e1';
-              return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border border-black/10" style="background:${esc(bg)}; color:${getContrastColor(bg)};">${esc(p.Nama)}</span>`;
+              const active = STATE.filters.pengajar === p.ID_Pengajar;
+              return `<button type="button" data-pgj="${esc(p.ID_Pengajar)}" onclick="STATE.filters.pengajar=(STATE.filters.pengajar===this.dataset.pgj?'':this.dataset.pgj); renderPublicSchedulePage()"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${active ? 'ring-2 ring-slate-900 ring-offset-1 scale-105' : 'border-black/10 opacity-90 hover:opacity-100'}"
+                style="background:${esc(bg)}; color:${getContrastColor(bg)};">${esc(p.Nama)}</button>`;
             }).join('')}
           </div>
         ` : ''}
@@ -500,7 +553,7 @@ function renderPublicSchedulePage() {
       </main>
     </div>
   `;
-  lucide.createIcons();
+  safeCreateIcons();
 }
 
 async function reloadPublicSchedule() {
@@ -677,6 +730,7 @@ function updateNavActiveAndDraftUI() {
         <i data-lucide="save" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Draft</span> (${draftCount})
       </button>
     ` : '';
+    if (draftCount > 0) safeCreateIcons();
   }
 
   // 3. Mobile Bottom Nav: kelas aktif + titik draft + highlight "Lainnya"
@@ -771,7 +825,7 @@ function renderCurrentTab() {
   }
 
   container.innerHTML = html;
-  lucide.createIcons();
+  safeCreateIcons();
 }
 
 function openMobileDrawer() {
@@ -819,7 +873,7 @@ function openMobileDrawer() {
   root.classList.remove('hidden');
   root.classList.add('flex');
   root.onclick = closeMobileDrawer;
-  lucide.createIcons();
+  safeCreateIcons();
 }
 
 function closeMobileDrawer() {
@@ -858,10 +912,10 @@ function openMyProfileModal() {
           </div>
           <div class="flex flex-wrap gap-2">
             <label class="px-3 py-1.5 rounded-lg bg-brand text-white text-xs font-bold cursor-pointer">
-              <input type="file" accept="image/*" class="hidden" onchange="handleAvatarUpload(this.files[0], '${esc(u.ID_User)}', 'profile')" />
+              <input type="file" accept="image/*" class="hidden" data-uid="${esc(u.ID_User)}" onchange="const f=this.files[0]; this.value=''; handleAvatarUpload(f, this.dataset.uid, 'profile')" />
               Ganti Foto
             </label>
-            ${(u.Foto_URL || u.Foto_File_ID) ? `<button type="button" onclick="handleAvatarDelete('${esc(u.ID_User)}', 'profile')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">Hapus Foto</button>` : ''}
+            ${(u.Foto_URL || u.Foto_File_ID) ? `<button type="button" data-uid="${esc(u.ID_User)}" onclick="handleAvatarDelete(this.dataset.uid, 'profile')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">Hapus Foto</button>` : ''}
           </div>
         </div>
       </div>
@@ -872,12 +926,17 @@ function openMyProfileModal() {
           <input name="Nama_Tampil" value="${esc(u.Nama_Tampil)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-slate-600 mb-1">Password Baru <span class="font-normal text-slate-400">(kosongkan jika tidak diubah)</span></label>
-          <input type="password" name="Password" placeholder="••••••" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Password Baru <span class="font-normal text-slate-400">(kosongkan jika tidak diubah, min. 4 karakter)</span></label>
+          <input type="password" name="Password" minlength="4" placeholder="••••••" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
         </div>
-        <div class="flex justify-end gap-2 pt-3 border-t border-slate-100">
-          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Tutup</button>
-          <button type="submit" class="px-4 py-2 rounded-xl bg-brand hover-brand text-white text-xs font-bold disabled:opacity-60">Simpan Profil</button>
+        <div class="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
+          <button type="button" onclick="closeModal(); logout();" class="px-3.5 py-2 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-bold flex items-center gap-1.5">
+            <i data-lucide="log-out" class="w-3.5 h-3.5"></i> Keluar
+          </button>
+          <div class="flex gap-2">
+            <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Tutup</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-brand hover-brand text-white text-xs font-bold disabled:opacity-60">Simpan Profil</button>
+          </div>
         </div>
       </form>
     </div>
@@ -887,20 +946,29 @@ function openMyProfileModal() {
     e.preventDefault();
     const submitBtn = e.target.querySelector('button[type="submit"]');
     if (submitBtn?.disabled) return;
-    if (submitBtn) submitBtn.disabled = true;
 
     const fd = Object.fromEntries(new FormData(e.target).entries());
-    const payload = { ID_User: u.ID_User, Nama_Tampil: fd.Nama_Tampil.trim() };
+    const nextNama = fd.Nama_Tampil.trim();
+    if (!nextNama) return showToast('Nama tampil wajib diisi.', 'warning');
+    if (fd.Password && fd.Password.trim().length < 4) {
+      return showToast('Password baru minimal 4 karakter (bukan spasi saja).', 'warning');
+    }
+
+    if (submitBtn) submitBtn.disabled = true;
+    const payload = { ID_User: u.ID_User, Nama_Tampil: nextNama };
     if (fd.Password) payload.Password = fd.Password;
 
     try {
       await apiPost('upsertRow', { sheet: 'Users', data: payload, actor: STATE.user.Nama_Tampil });
-      STATE.user = { ...STATE.user, Nama_Tampil: payload.Nama_Tampil };
+      STATE.user = { ...STATE.user, Nama_Tampil: nextNama };
       localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user: STATE.user }));
-      await refreshData({ silent: true });
+      if (typeof upsertLocalRow === 'function') {
+        upsertLocalRow('Users', 'ID_User', { ID_User: u.ID_User, Nama_Tampil: nextNama });
+      }
       closeModal();
       renderAppShell();
       showToast('Profil berhasil diperbarui!');
+      refreshData({ silent: true }).catch(() => {});
     } catch (err) {
       showToast(err.message, 'error');
       if (submitBtn) submitBtn.disabled = false;
@@ -982,8 +1050,11 @@ function renderDashboardHTML() {
   const kelompoks = getKelompokList();
   const activeKelompoks = kelompoks.filter(k => k.Status !== 'Nonaktif');
   const pgjList = STATE.data?.Pengajar || [];
+  const activePgjList = pgjList.filter(p => p.Status !== 'Nonaktif');
 
-  const weekSessions = sessions.filter(s => s.Tanggal >= curW.startDate && s.Tanggal <= curW.endDate && s.Status_Sesi !== 'Kosong / Libur');
+  const weekSessions = sessions.filter(s =>
+    Boolean(s.Tanggal) && s.Tanggal >= curW.startDate && s.Tanggal <= curW.endDate && s.Status_Sesi !== 'Kosong / Libur'
+  );
   const weekDone = weekSessions.filter(s => s.Status_Sesi === 'Selesai').length;
   const weekPct = weekSessions.length > 0 ? Math.round((weekDone / weekSessions.length) * 100) : 0;
 
@@ -995,7 +1066,7 @@ function renderDashboardHTML() {
   const bills = isAdmin ? calculateStudentBills(curMonth) : [];
   const totalPiutang = bills.reduce((s, b) => s + b.sisa, 0);
   const totalMasuk = bills.reduce((s, b) => s + b.dibayar, 0);
-  const belumLunasCount = bills.filter(b => b.status !== 'Lunas').length;
+  const belumLunasCount = bills.filter(b => b.sisa > 0).length;
 
   const feeData = getTeacherFeeData(curMonth, isAdmin ? '' : (STATE.user.ID_Pengajar || '__NONE__'));
   const totalFeeBulan = feeData.reduce((s, f) => s + f.totalFee, 0);
@@ -1168,7 +1239,7 @@ function renderDashboardHTML() {
                       <div class="w-1.5 h-10 rounded-full shrink-0" style="background:${esc(color)}"></div>
                       <div class="min-w-0">
                         <p class="text-xs font-extrabold text-slate-900 truncate ${isLibur ? 'line-through opacity-60' : ''}">${esc(s.Kelas_Kelompok)} • ${esc(s.Mapel)}</p>
-                        <p class="text-[11px] text-slate-500 truncate">${esc(s.Jam_Mulai)}–${esc(s.Jam_Selesai)} ${pgj ? `• ${esc(pgj.Nama)}` : ''} ${rng ? `• ${esc(rng.Nama_Ruang)}` : ''}</p>
+                        <p class="text-[11px] text-slate-500 truncate">${esc(shellFormatTimeRange(s.Jam_Mulai, s.Jam_Selesai))} ${pgj ? `• ${esc(pgj.Nama)}` : ''} ${rng ? `• ${esc(rng.Nama_Ruang)}` : ''}</p>
                       </div>
                     </div>
                     ${canAbsen ? `
@@ -1211,10 +1282,16 @@ function renderDashboardHTML() {
         if (draftCount > 0) {
           items.push({ tone: 'amber', text: `Ada ${draftCount} perubahan draft jadwal belum disimpan ke server.`, action: `switchTab('jadwal')`, btn: 'Buka Jadwal' });
         }
-        const needComplete = activeMurids.filter(m =>
-          String(m.Preferensi_Waktu || '').toUpperCase().includes('PERLU DILENGKAPI')
-          || (Number(m.Tarif_Default || 0) === 0 && m.Skema_Biaya === 'Per Pertemuan')
-        );
+        const needComplete = activeMurids.filter(m => {
+          if (String(m.Preferensi_Waktu || '').toUpperCase().includes('PERLU DILENGKAPI')) return true;
+          if (Number(m.Tarif_Default || 0) === 0 && m.Skema_Biaya === 'Per Pertemuan') {
+            const hasGroupTarif = getKelompokOfMurid(m.ID_Murid).some(
+              g => g.Status !== 'Nonaktif' && Number(g.Tarif_Kelompok || 0) > 0
+            );
+            return !hasGroupTarif;
+          }
+          return false;
+        });
         if (needComplete.length > 0) {
           items.push({ tone: 'amber', text: `${needComplete.length} murid aktif perlu dilengkapi datanya / tarifnya masih Rp0.`, action: `STATE.filters.muridSearch=''; switchTab('murid')`, btn: 'Cek Murid' });
         }
@@ -1222,7 +1299,7 @@ function renderDashboardHTML() {
         if (noGroup.length > 0) {
           items.push({ tone: 'sky', text: `${noGroup.length} murid aktif belum terdaftar di kelompok belajar manapun.`, action: `switchTab('kelompok')`, btn: 'Atur Kelompok' });
         }
-        const unlinkedPgj = pgjList.filter(p => !(STATE.data?.Users || []).some(u => u.ID_Pengajar === p.ID_Pengajar));
+        const unlinkedPgj = activePgjList.filter(p => !(STATE.data?.Users || []).some(u => u.ID_Pengajar === p.ID_Pengajar));
         if (unlinkedPgj.length > 0) {
           items.push({ tone: 'slate', text: `${unlinkedPgj.length} pengajar belum memiliki akun login tertaut.`, action: `STATE.filters.masterTab='pengajar'; switchTab('master')`, btn: 'Lihat' });
         }
@@ -1283,9 +1360,9 @@ function renderDashboardHTML() {
             <h4 class="text-sm font-extrabold text-slate-900">Ringkasan Pengajar Aktif</h4>
             <button onclick="STATE.filters.masterTab='pengajar'; switchTab('master')" class="text-xs font-bold text-brand hover:underline">Kelola</button>
           </div>
-          ${pgjList.length === 0 ? `<p class="text-xs text-slate-400">Belum ada pengajar.</p>` : `
+          ${activePgjList.length === 0 ? `<p class="text-xs text-slate-400">Belum ada pengajar.</p>` : `
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              ${pgjList.map(p => {
+              ${activePgjList.map(p => {
                 const f = feeData.find(x => x.pengajar.ID_Pengajar === p.ID_Pengajar);
                 const wCount = weekSessions.filter(s => s.ID_Pengajar === p.ID_Pengajar).length;
                 const bg = p.Warna_Hex || '#cbd5e1';
