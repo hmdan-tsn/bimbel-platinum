@@ -1,14 +1,25 @@
 /**
  * =========================================================================
  * BIMBEL PLATINUM — ADMIN (TAGIHAN, FEE, MURID, KELOMPOK, MASTER, SETTING)
+ * Versi Revisi Selaras Code.gs V2.2 (Hardened)
  * =========================================================================
  */
+
+let __movingDashboardWidget = false;
 
 /**
  * =========================================================================
  * 1. HELPER UMUM MASTER CRUD, FORM LOCK & UTILITAS AMAN
  * =========================================================================
  */
+function idKey(v) {
+  return String(v ?? '').trim();
+}
+
+function sameId(a, b) {
+  return idKey(a) !== '' && idKey(a) === idKey(b);
+}
+
 function sanitizeFilename(name, fallback = 'File') {
   const cleaned = String(name || '')
     .trim()
@@ -21,6 +32,120 @@ function sanitizeFilename(name, fallback = 'File') {
 
 function openExternalBlank(url) {
   window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+function safeAdminStorageSet(key, value) {
+  if (typeof safeStorageSet === 'function') {
+    safeStorageSet(key, value);
+    return;
+  }
+  try {
+    localStorage.setItem(key, value);
+  } catch (_) {}
+}
+
+function safeAdminStorageRemove(key) {
+  if (typeof safeStorageRemove === 'function') {
+    safeStorageRemove(key);
+    return;
+  }
+  try {
+    localStorage.removeItem(key);
+  } catch (_) {}
+}
+
+function resetBrowserCacheAndRefresh() {
+  if (typeof STORAGE_KEY_CACHE !== 'undefined') {
+    safeAdminStorageRemove(STORAGE_KEY_CACHE);
+  }
+  if (typeof handleManualRefresh === 'function') {
+    handleManualRefresh();
+  } else if (typeof refreshData === 'function') {
+    refreshData();
+  }
+}
+
+function parseMapelAnggota(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object' && !Array.isArray(raw)) return { ...raw };
+  try {
+    const parsed = JSON.parse(String(raw));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function formatAdminTime(timeStr) {
+  const raw = String(timeStr || '').trim();
+  if (!raw) return '';
+  if (typeof formatTimeDisplay === 'function') return formatTimeDisplay(raw);
+  const fmt = String(STATE.filters?.timeFormat || STATE.data?.Setting?.Time_Format || '24h').toLowerCase();
+  if (fmt !== '12h') return raw;
+  const m = raw.match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return raw;
+  let hh = parseInt(m[1], 10);
+  const mm = m[2];
+  const suffix = hh >= 12 ? 'PM' : 'AM';
+  hh = hh % 12 || 12;
+  return `${String(hh).padStart(2, '0')}:${mm} ${suffix}`;
+}
+
+function isDateOlderThanDays(ymd, days = 95) {
+  const s = String(ymd || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return false;
+  const dt = new Date(s.slice(0, 10) + 'T00:00:00');
+  if (isNaN(dt.getTime())) return false;
+  const cutoff = new Date();
+  cutoff.setHours(0, 0, 0, 0);
+  cutoff.setDate(cutoff.getDate() - Number(days || 95));
+  return dt < cutoff;
+}
+
+function isMuridIncomplete(m) {
+  if (!m) return false;
+  return String(m.Preferensi_Waktu || '').toUpperCase().includes('PERLU DILENGKAPI')
+    || (m.Skema_Biaya === 'Per Pertemuan' && Number(m.Tarif_Default || 0) === 0);
+}
+
+function syncSelfSessionAfterRefresh() {
+  if (typeof syncSessionFromData === 'function') {
+    syncSessionFromData();
+    return;
+  }
+  if (!STATE.user?.ID_User) return;
+  const latest = (STATE.data?.Users || []).find(u => sameId(u.ID_User, STATE.user.ID_User));
+  if (!latest) return;
+
+  const safeFields = {
+    ID_User: latest.ID_User,
+    Username: latest.Username,
+    Role: latest.Role,
+    ID_Pengajar: latest.ID_Pengajar ?? '',
+    Nama_Tampil: latest.Nama_Tampil,
+    Foto_URL: latest.Foto_URL ?? '',
+    Foto_File_ID: latest.Foto_File_ID ?? '',
+    Foto_Data: latest.Foto_Data ?? ''
+  };
+  STATE.user = { ...STATE.user, ...safeFields };
+  delete STATE.user.Password;
+  delete STATE.user.password;
+
+  if (typeof STORAGE_KEY_SESSION !== 'undefined') {
+    try {
+      const raw = typeof safeStorageGet === 'function'
+        ? safeStorageGet(STORAGE_KEY_SESSION)
+        : localStorage.getItem(STORAGE_KEY_SESSION);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && parsed.user) {
+          safeAdminStorageSet(STORAGE_KEY_SESSION, JSON.stringify({ ...parsed, user: STATE.user }));
+        } else {
+          safeAdminStorageSet(STORAGE_KEY_SESSION, JSON.stringify(STATE.user));
+        }
+      }
+    } catch (_) {}
+  }
 }
 
 async function withFormLock(form, task) {
@@ -43,18 +168,20 @@ async function withFormLock(form, task) {
 }
 
 function pruneSessionFeeOverridesMap(mapObj) {
-  const validSesiIds = new Set((STATE.data?.Jadwal_Sesi || []).map(s => s.ID_Sesi));
+  const validSesiIds = new Set((STATE.data?.Jadwal_Sesi || []).map(s => idKey(s.ID_Sesi)).filter(Boolean));
   const cleaned = {};
   Object.entries(mapObj || {}).forEach(([idSesi, val]) => {
-    if (validSesiIds.size === 0 || validSesiIds.has(idSesi)) cleaned[idSesi] = val;
+    const key = idKey(idSesi);
+    if (!key) return;
+    if (validSesiIds.size === 0 || validSesiIds.has(key)) cleaned[key] = val;
   });
   return cleaned;
 }
 
 function pruneManualFeeRowsList(rows) {
-  const validPgjIds = new Set((STATE.data?.Pengajar || []).map(p => p.ID_Pengajar));
+  const validPgjIds = new Set((STATE.data?.Pengajar || []).map(p => idKey(p.ID_Pengajar)).filter(Boolean));
   if (validPgjIds.size === 0) return rows || [];
-  return (rows || []).filter(r => !r.idPengajar || validPgjIds.has(r.idPengajar));
+  return (rows || []).filter(r => !idKey(r.idPengajar) || validPgjIds.has(idKey(r.idPengajar)));
 }
 
 function deleteMasterRow(sheet, id, label = 'Data') {
@@ -268,12 +395,13 @@ function updatePaymentOverpayWarning() {
 
 function openPaymentModal(idMurid) {
   const ym = STATE.filters.bulan || toYMD(new Date()).slice(0, 7);
-  const b = calculateStudentBills(ym).find(x => x.murid.ID_Murid === idMurid);
+  const b = calculateStudentBills(ym).find(x => sameId(x.murid.ID_Murid, idMurid));
   if (!b) return;
+  const canonicalMuridId = b.murid.ID_Murid;
   const p = b.payRecord || {
     ID_Bayar: '',
     Bulan: ym,
-    ID_Murid: idMurid,
+    ID_Murid: canonicalMuridId,
     Total_Tagihan: b.total,
     Sudah_Dibayar: b.dibayar,
     Tanggal_Bayar: b.dibayar > 0 ? toYMD(new Date()) : '',
@@ -364,7 +492,7 @@ function openPaymentModal(idMurid) {
           data: {
             ID_Bayar: p.ID_Bayar || '',
             Bulan: ym,
-            ID_Murid: idMurid,
+            ID_Murid: canonicalMuridId,
             Total_Tagihan: tot,
             Sudah_Dibayar: byr,
             Status_Bayar: st,
@@ -390,7 +518,7 @@ function buildNotaHTML(b, ym) {
   const namaBimbel = st.Nama_Bimbel || 'BIMBEL PLATINUM';
   const brand = st.Theme_Color || '#1d4ed8';
   const sesiMap = {};
-  (STATE.data?.Jadwal_Sesi || []).forEach(s => { sesiMap[s.ID_Sesi] = s; });
+  (STATE.data?.Jadwal_Sesi || []).forEach(s => { sesiMap[idKey(s.ID_Sesi)] = s; });
 
   const itemRows = [];
   if (b.basePaket > 0) {
@@ -401,9 +529,9 @@ function buildNotaHTML(b, ym) {
   });
   b.mAbs
     .filter(a => BILLABLE_STATUSES.includes(a.Status_Absen) && (Number(a.Nominal_Tagihan || 0) > 0 || !b.hasPaket))
-    .sort((x, y) => (x.Tanggal || '').localeCompare(y.Tanggal || ''))
+    .sort((x, y) => String(x.Tanggal || '').localeCompare(String(y.Tanggal || '')))
     .forEach(a => {
-      const s = sesiMap[a.ID_Sesi];
+      const s = sesiMap[idKey(a.ID_Sesi)];
       itemRows.push({
         label: `${formatShortDate(a.Tanggal)} • ${s ? `${s.Kelas_Kelompok} (${s.Mapel})` : 'Sesi Belajar'} [${a.Status_Absen}]`,
         qty: '1x',
@@ -482,7 +610,7 @@ function buildNotaHTML(b, ym) {
 
 function openNotaModal(idMurid) {
   const ym = STATE.filters.bulan || toYMD(new Date()).slice(0, 7);
-  const b = calculateStudentBills(ym).find(x => x.murid.ID_Murid === idMurid);
+  const b = calculateStudentBills(ym).find(x => sameId(x.murid.ID_Murid, idMurid));
   if (!b) return;
   window.__activeNota = { b, ym };
 
@@ -497,7 +625,7 @@ function openNotaModal(idMurid) {
         <button type="button" onclick="exportActiveNotaPNG()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold flex items-center gap-1.5"><i data-lucide="image" class="w-3.5 h-3.5"></i> PNG</button>
         <button type="button" onclick="exportActiveNotaPDF()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold flex items-center gap-1.5"><i data-lucide="file-text" class="w-3.5 h-3.5"></i> PDF</button>
         <button type="button" onclick="copyText(buildTagihanWAText(window.__activeNota.b, window.__activeNota.ym), 'Pesan WA tagihan disalin!')" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">Salin WA</button>
-        <button type="button" data-id="${esc(idMurid)}" onclick="sendTagihanWA(this.dataset.id)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"><i data-lucide="message-circle" class="w-3.5 h-3.5"></i> Kirim WA</button>
+        <button type="button" data-id="${esc(b.murid.ID_Murid)}" onclick="sendTagihanWA(this.dataset.id)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"><i data-lucide="message-circle" class="w-3.5 h-3.5"></i> Kirim WA</button>
       </div>
     </div>
   `, 'max-w-3xl');
@@ -568,7 +696,7 @@ function buildTagihanWAText(b, ym) {
 
 function sendTagihanWA(idMurid) {
   const ym = STATE.filters.bulan || toYMD(new Date()).slice(0, 7);
-  const b = calculateStudentBills(ym).find(x => x.murid.ID_Murid === idMurid);
+  const b = calculateStudentBills(ym).find(x => sameId(x.murid.ID_Murid, idMurid));
   if (!b) return;
   const msg = buildTagihanWAText(b, ym);
   const waNum = formatWaNumber(b.murid.No_WA);
@@ -680,7 +808,7 @@ function renderFeeHTML() {
         ${isAdmin ? `
           <select onchange="STATE.filters.feePengajar=this.value; renderCurrentTab()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
             <option value="">Semua Pengajar</option>
-            ${(STATE.data?.Pengajar || []).map(p => `<option value="${esc(p.ID_Pengajar)}" ${STATE.filters.feePengajar === p.ID_Pengajar ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
+            ${(STATE.data?.Pengajar || []).map(p => `<option value="${esc(p.ID_Pengajar)}" ${sameId(STATE.filters.feePengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
           </select>
         ` : ''}
         <div class="flex rounded-xl border border-slate-300 overflow-hidden text-xs font-bold">
@@ -753,7 +881,7 @@ function renderFeeHTML() {
                       ${item.details.length === 0 ? `<tr><td colspan="${isAdmin ? 5 : 4}" class="py-4 text-center text-slate-400">Belum ada sesi selesai.</td></tr>`
                         : item.details.map(d => `
                           <tr class="hover:bg-slate-50">
-                            <td class="py-2 pr-2 whitespace-nowrap font-semibold">${esc(formatShortDate(d.sesi.Tanggal))}<div class="text-[10px] text-slate-400">${esc(d.sesi.Jam_Mulai)}–${esc(d.sesi.Jam_Selesai)}</div></td>
+                            <td class="py-2 pr-2 whitespace-nowrap font-semibold">${esc(formatShortDate(d.sesi.Tanggal))}<div class="text-[10px] text-slate-400">${esc(formatAdminTime(d.sesi.Jam_Mulai))}–${esc(formatAdminTime(d.sesi.Jam_Selesai))}</div></td>
                             <td class="py-2 px-2">
                               <div class="font-bold text-slate-900">${esc(d.sesi.Kelas_Kelompok)} • ${esc(d.calc.mapelLabel)}</div>
                               <div class="text-[10px] text-slate-500">${esc(d.sesi.Kategori)}${d.calc.isOverride ? ' • <span class="text-amber-700 font-bold">Override</span>' : ''}</div>
@@ -776,10 +904,12 @@ function renderFeeHTML() {
 }
 
 function openSessionFeeOverrideModal(idSesi) {
-  const sesi = (STATE.data?.Jadwal_Sesi || []).find(s => s.ID_Sesi === idSesi);
+  const sesi = (STATE.data?.Jadwal_Sesi || []).find(s => sameId(s.ID_Sesi, idSesi));
   if (!sesi) return;
+  const sesiKey = idKey(sesi.ID_Sesi);
   const overrides = getSessionFeeOverridesMap();
-  const ov = overrides[idSesi] || {};
+  const matchedOvKey = Object.keys(overrides).find(k => sameId(k, sesiKey));
+  const ov = matchedOvKey ? overrides[matchedOvKey] : {};
   const calc = calculateSessionFee(sesi);
 
   openModal(`
@@ -805,7 +935,7 @@ function openSessionFeeOverrideModal(idSesi) {
           <input name="siswa" value="${esc(ov.siswa !== undefined ? ov.siswa : calc.displaySiswa)}" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand" />
         </div>
         <div class="flex items-center justify-between pt-3 border-t border-slate-100">
-          ${overrides[idSesi] ? `<button type="button" data-id="${esc(idSesi)}" onclick="clearSessionFeeOverride(this.dataset.id)" class="text-xs font-bold text-rose-600">Reset Otomatis</button>` : '<span></span>'}
+          ${matchedOvKey ? `<button type="button" data-id="${esc(sesiKey)}" onclick="clearSessionFeeOverride(this.dataset.id)" class="text-xs font-bold text-rose-600">Reset Otomatis</button>` : '<span></span>'}
           <div class="flex gap-2">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
             <button type="submit" class="px-4 py-2 rounded-xl bg-brand text-white text-xs font-bold">Simpan</button>
@@ -820,7 +950,11 @@ function openSessionFeeOverrideModal(idSesi) {
     await withFormLock(e.target, async () => {
       const fd = Object.fromEntries(new FormData(e.target).entries());
       const map = pruneSessionFeeOverridesMap(getSessionFeeOverridesMap());
-      map[idSesi] = { fee: Math.max(0, Number(fd.fee || 0)), mapel: String(fd.mapel || '').trim(), siswa: String(fd.siswa || '').trim() };
+      map[sesiKey] = {
+        fee: Math.max(0, Number(fd.fee || 0)),
+        mapel: String(fd.mapel || '').trim(),
+        siswa: String(fd.siswa || '').trim()
+      };
       const ok = await saveSettingKeys({ Session_Fee_Overrides: JSON.stringify(map) }, 'Override fee sesi disimpan!');
       if (ok) closeModal();
     });
@@ -829,16 +963,20 @@ function openSessionFeeOverrideModal(idSesi) {
 
 async function clearSessionFeeOverride(idSesi) {
   const map = pruneSessionFeeOverridesMap(getSessionFeeOverridesMap());
-  delete map[idSesi];
+  Object.keys(map).forEach(k => {
+    if (sameId(k, idSesi)) delete map[k];
+  });
   const ok = await saveSettingKeys({ Session_Fee_Overrides: JSON.stringify(map) }, 'Fee sesi dikembalikan ke perhitungan otomatis.');
   if (ok) closeModal();
 }
 
 function openManualFeeModal(idPengajar, rowId = '') {
   const ym = STATE.filters.bulan || toYMD(new Date()).slice(0, 7);
+  const pgj = (STATE.data?.Pengajar || []).find(p => sameId(p.ID_Pengajar, idPengajar));
+  const canonicalPgjId = pgj ? pgj.ID_Pengajar : idPengajar;
   const list = getManualFeeRows();
-  const ex = rowId ? list.find(r => r.id === rowId) : null;
-  const r = ex || { id: '', bulan: ym, idPengajar, kelas: '', mapel: '', jmlSiswa: '', jmlPertemuan: 1, fee: 50000 };
+  const ex = rowId ? list.find(r => sameId(r.id, rowId)) : null;
+  const r = ex || { id: '', bulan: ym, idPengajar: canonicalPgjId, kelas: '', mapel: '', jmlSiswa: '', jmlPertemuan: 1, fee: 50000 };
 
   openModal(`
     <div class="p-6 space-y-4">
@@ -887,7 +1025,7 @@ function openManualFeeModal(idPengajar, rowId = '') {
       const obj = {
         id: ex ? ex.id : generateId('MF'),
         bulan: ex ? ex.bulan : ym,
-        idPengajar,
+        idPengajar: canonicalPgjId,
         kelas: String(fd.kelas || '').trim(),
         mapel: String(fd.mapel || '').trim(),
         jmlSiswa: String(fd.jmlSiswa || '').trim(),
@@ -895,7 +1033,7 @@ function openManualFeeModal(idPengajar, rowId = '') {
         fee: Math.max(0, Number(fd.fee || 0))
       };
       if (!obj.kelas) return showToast('Kelas / keterangan wajib diisi.', 'warning');
-      const idx = next.findIndex(x => x.id === obj.id);
+      const idx = next.findIndex(x => sameId(x.id, obj.id));
       if (idx >= 0) next[idx] = obj;
       else next.push(obj);
       const ok = await saveSettingKeys({ Manual_Fee_Rows: JSON.stringify(next) }, 'Baris fee manual disimpan!');
@@ -906,7 +1044,7 @@ function openManualFeeModal(idPengajar, rowId = '') {
 
 function deleteManualFeeRow(rowId) {
   openConfirmModal('Hapus Baris Manual?', 'Baris fee manual ini akan dihapus dari rekap bulan ini.', async () => {
-    const next = pruneManualFeeRowsList(getManualFeeRows().filter(x => x.id !== rowId));
+    const next = pruneManualFeeRowsList(getManualFeeRows().filter(x => !sameId(x.id, rowId)));
     await saveSettingKeys({ Manual_Fee_Rows: JSON.stringify(next) }, 'Baris fee manual dihapus.');
   });
 }
@@ -963,6 +1101,7 @@ function getFilteredMuridList() {
   return (STATE.data?.Murid || []).filter(m => {
     if (STATE.filters.muridStatus && m.Status !== STATE.filters.muridStatus) return false;
     if (STATE.filters.muridProgram && normKey(m.Program) !== normKey(STATE.filters.muridProgram)) return false;
+    if (STATE.filters.muridIncomplete && !isMuridIncomplete(m)) return false;
     if (!q) return true;
     const grps = getKelompokOfMurid(m.ID_Murid).map(g => g.Nama_Kelompok).join(' ');
     return normKey(`${m.Nama} ${m.Jenjang} ${m.Kelas_Kelompok} ${grps} ${m.Nama_Ortu} ${m.No_WA}`).includes(q);
@@ -980,7 +1119,7 @@ function renderMuridListHTML(list) {
         const grps = getKelompokOfMurid(m.ID_Murid);
         const prg = getProgramByName(m.Program);
         const waNum = formatWaNumber(m.No_WA);
-        const needComplete = String(m.Preferensi_Waktu || '').toUpperCase().includes('PERLU DILENGKAPI') || (m.Skema_Biaya === 'Per Pertemuan' && Number(m.Tarif_Default || 0) === 0);
+        const needComplete = isMuridIncomplete(m);
         return `
           <div class="bg-white rounded-2xl border ${needComplete ? 'border-amber-300' : 'border-slate-200'} p-4 shadow-xs flex flex-col justify-between gap-3">
             <div class="space-y-1.5">
@@ -1052,6 +1191,13 @@ function renderMuridHTML() {
       </div>
     </div>
 
+    ${STATE.filters.muridIncomplete ? `
+      <div class="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+        <span class="font-bold">Filter aktif: Hanya murid yang perlu dilengkapi data tarif / kontak</span>
+        <button type="button" onclick="STATE.filters.muridIncomplete=false; renderCurrentTab()" class="font-extrabold text-amber-800 hover:underline">Tampilkan Semua</button>
+      </div>
+    ` : ''}
+
     <p id="murid-count-label" class="text-xs text-slate-500 px-1 font-semibold">Menampilkan ${list.length} murid</p>
 
     <div id="murid-list-wrap">${renderMuridListHTML(list)}</div>
@@ -1074,7 +1220,7 @@ function syncMuridProgramDefaults(progName) {
 function openMuridModal(id = '') {
   const programs = getProgramConfigList();
   const defPrg = programs[0] || { name: 'Reguler SD', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan', defaultTarifMurid: 35000 };
-  const ex = (STATE.data?.Murid || []).find(m => m.ID_Murid === id);
+  const ex = id ? (STATE.data?.Murid || []).find(m => sameId(m.ID_Murid, id)) : null;
   const m = ex || {
     ID_Murid: '', Nama: '', Jenjang: '', Kelas_Kelompok: '', Program: defPrg.name,
     Tipe_Kelas: defPrg.defaultTipe || 'Offline', Skema_Biaya: defPrg.defaultSkema || 'Per Pertemuan',
@@ -1083,9 +1229,10 @@ function openMuridModal(id = '') {
   };
 
   const initialMemberGroups = ex ? getKelompokOfMurid(ex.ID_Murid) : [];
-  const memberSet = new Set(initialMemberGroups.map(k => k.ID_Kelompok));
+  const memberSet = new Set(initialMemberGroups.map(k => idKey(k.ID_Kelompok)));
   const initialGroupNamesNorm = new Set(initialMemberGroups.map(k => normKey(k.Nama_Kelompok)));
-  const allKelompok = getKelompokList().filter(k => k.Status !== 'Nonaktif' || memberSet.has(k.ID_Kelompok));
+  const allKelompok = getKelompokList().filter(k => k.Status !== 'Nonaktif' || memberSet.has(idKey(k.ID_Kelompok)));
+  const statusOptions = Array.from(new Set(['Aktif', 'Nonaktif', m.Status].filter(Boolean)));
 
   openModal(`
     <div class="p-6 overflow-y-auto space-y-4">
@@ -1128,7 +1275,7 @@ function openMuridModal(id = '') {
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Status</label>
           <select name="Status" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand">
-            ${['Aktif', 'Nonaktif'].map(s => `<option value="${s}" ${m.Status === s ? 'selected' : ''}>${s}</option>`).join('')}
+            ${statusOptions.map(s => `<option value="${esc(s)}" ${m.Status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
           </select>
         </div>
 
@@ -1141,7 +1288,7 @@ function openMuridModal(id = '') {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
               ${allKelompok.map(k => `
                 <label class="flex items-center gap-2 p-2 rounded-lg bg-white border border-indigo-100 hover:border-indigo-300 cursor-pointer text-xs">
-                  <input type="checkbox" name="kelompok_cb" value="${esc(k.ID_Kelompok)}" ${memberSet.has(k.ID_Kelompok) ? 'checked' : ''} class="w-4 h-4 rounded accent-[var(--brand)] shrink-0" />
+                  <input type="checkbox" name="kelompok_cb" value="${esc(k.ID_Kelompok)}" ${memberSet.has(idKey(k.ID_Kelompok)) ? 'checked' : ''} class="w-4 h-4 rounded accent-[var(--brand)] shrink-0" />
                   <span class="min-w-0">
                     <span class="font-bold text-slate-900 block truncate">${esc(k.Nama_Kelompok)}${k.Status === 'Nonaktif' ? ' <span class="text-slate-400 font-normal">(Nonaktif)</span>' : ''}</span>
                     <span class="text-[10px] text-slate-500">${esc(k.Program)}${k.Skema_Biaya_Kelompok && k.Skema_Biaya_Kelompok !== 'Ikut Murid' ? ` • ${esc(k.Skema_Biaya_Kelompok)}` : ''}</span>
@@ -1195,23 +1342,28 @@ function openMuridModal(id = '') {
         if (fd[k] !== undefined) fd[k] = String(fd[k]).trim();
       });
       if (!fd.Nama) return showToast('Nama lengkap murid wajib diisi.', 'warning');
+      fd.Tarif_Default = Math.max(0, Number(fd.Tarif_Default || 0));
 
       const checkedNamesNorm = new Set(checkedIds.map(cid => normKey(getKelompokById(cid)?.Nama_Kelompok)));
       const firstChecked = checkedIds.length ? getKelompokById(checkedIds[0]) : null;
       const kelasNorm = normKey(fd.Kelas_Kelompok);
 
-      // Sinkronkan Kelas_Kelompok jika kosong atau masih berisi nama kelompok lama yang sudah dicopot centangnya
       if (firstChecked && (!kelasNorm || (initialGroupNamesNorm.has(kelasNorm) && !checkedNamesNorm.has(kelasNorm)))) {
         fd.Kelas_Kelompok = firstChecked.Nama_Kelompok;
+      } else if (!firstChecked && kelasNorm && initialGroupNamesNorm.has(kelasNorm)) {
+        fd.Kelas_Kelompok = '';
       }
 
+      const wasPersisted = Boolean(ex || fd.ID_Murid);
+      let muridSavedOk = false;
       try {
         showLoading(true, 'Menyimpan data murid & kelompok...');
         const saved = await apiPost('upsertRow', { sheet: 'Murid', data: fd, actor: STATE.user.Nama_Tampil }, { silent: true });
         const savedId = saved?.ID_Murid || fd.ID_Murid;
+        muridSavedOk = Boolean(savedId);
         if (savedId) e.target.elements.ID_Murid.value = savedId;
 
-        if (savedId && (ex || checkedIds.length > 0)) {
+        if (savedId && (wasPersisted || checkedIds.length > 0)) {
           const matchPrimary = checkedIds.find(cid => normKey(getKelompokById(cid)?.Nama_Kelompok) === normKey(fd.Kelas_Kelompok));
           await apiPost('setMuridKelompok', {
             idMurid: savedId,
@@ -1225,7 +1377,15 @@ function openMuridModal(id = '') {
         renderAppShell();
         showToast('Data murid & keanggotaan kelompok tersimpan!');
       } catch (err) {
-        showToast(err.message, 'error');
+        if (muridSavedOk) {
+          try {
+            await refreshData({ silent: true });
+            renderAppShell();
+          } catch (_) {}
+          showToast(`Data murid sudah tersimpan, tetapi gagal memperbarui kelompok: ${err.message}`, 'error');
+        } else {
+          showToast(err.message, 'error');
+        }
       } finally {
         showLoading(false);
       }
@@ -1247,7 +1407,7 @@ function exportMuridCSV() {
 
 /**
  * =========================================================================
- * 5. KELOMPOK BELAJAR (MULTI-KEANGGOTAAN & TARIF KELOMPOK)
+ * 5. KELOMPOK BELAJAR (MULTI-KEANGGOTAAN, MAPEL ANGGOTA & TARIF KELOMPOK)
  * =========================================================================
  */
 function getFilteredKelompokList() {
@@ -1283,20 +1443,24 @@ function renderKelompokListHTML(list) {
   }
 
   const pgjMap = {};
-  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[p.ID_Pengajar] = p; });
+  (STATE.data?.Pengajar || []).forEach(p => { pgjMap[idKey(p.ID_Pengajar)] = p; });
   const rngMap = {};
-  (STATE.data?.Ruangan || []).forEach(r => { rngMap[r.ID_Ruangan] = r; });
+  (STATE.data?.Ruangan || []).forEach(r => { rngMap[idKey(r.ID_Ruangan)] = r; });
   const muridMap = {};
-  (STATE.data?.Murid || []).forEach(m => { muridMap[m.ID_Murid] = m; });
+  (STATE.data?.Murid || []).forEach(m => { muridMap[idKey(m.ID_Murid)] = m; });
 
   return `
     <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
       ${list.map(k => {
         const prg = getProgramByName(k.Program);
-        const pgj = pgjMap[k.Default_Pengajar];
-        const rng = rngMap[k.Default_Ruangan];
-        const memberIds = parseIdList(k.Anggota_IDs).filter(id => muridMap[id]);
-        const previewNames = memberIds.slice(0, 4).map(id => muridMap[id].Nama);
+        const pgj = pgjMap[idKey(k.Default_Pengajar)];
+        const rng = rngMap[idKey(k.Default_Ruangan)];
+        const memberIds = parseIdList(k.Anggota_IDs).map(idKey).filter(id => muridMap[id]);
+        const mapelMap = parseMapelAnggota(k.Mapel_Anggota);
+        const previewNames = memberIds.slice(0, 4).map(id => {
+          const mp = String(mapelMap[id] || '').trim();
+          return mp ? `${muridMap[id].Nama} (${mp})` : muridMap[id].Nama;
+        });
         const feeText = k.Skema_Biaya_Kelompok === 'Paket Bulanan'
           ? `Paket Bulanan: ${formatRp(k.Tarif_Kelompok)}`
           : (k.Skema_Biaya_Kelompok === 'Per Pertemuan' && Number(k.Tarif_Kelompok) > 0
@@ -1383,6 +1547,19 @@ function toggleKelompokTarifInput() {
   wrap.classList.toggle('hidden', !val || val === 'Ikut Murid');
 }
 
+function toggleKelompokMemberMapel(cb) {
+  const countEl = document.getElementById('klp-selected-count');
+  if (countEl) {
+    countEl.textContent = document.querySelectorAll('#form-kelompok input[name="anggota_cb"]:checked').length;
+  }
+  const row = cb.closest('[data-klp-member-row]');
+  const inp = row ? row.querySelector('input[data-mapel-for]') : null;
+  if (inp) {
+    inp.disabled = !cb.checked;
+    inp.classList.toggle('hidden', !cb.checked);
+  }
+}
+
 function filterKelompokMemberList(q) {
   const norm = normKey(q || '');
   document.querySelectorAll('[data-klp-member-row]').forEach(el => {
@@ -1393,17 +1570,18 @@ function filterKelompokMemberList(q) {
 
 function openKelompokModal(id = '') {
   const programs = getProgramNames();
-  const ex = getKelompokById(id);
+  const ex = id ? getKelompokById(id) : null;
   const k = ex || {
     ID_Kelompok: '', Nama_Kelompok: '', Program: programs[0] || 'Reguler SD', Tipe_Kelas: 'Offline',
     Default_Pengajar: '', Default_Ruangan: '', Skema_Biaya_Kelompok: 'Ikut Murid', Tarif_Kelompok: 0,
-    Anggota_IDs: '', Status: 'Aktif', Catatan: ''
+    Anggota_IDs: '', Mapel_Anggota: '', Status: 'Aktif', Catatan: ''
   };
   const skemaKlp = k.Skema_Biaya_Kelompok || 'Ikut Murid';
-  const validMuridSet = new Set((STATE.data?.Murid || []).map(m => m.ID_Murid));
-  const selectedIds = new Set(parseIdList(k.Anggota_IDs).filter(mid => validMuridSet.has(mid)));
+  const validMuridSet = new Set((STATE.data?.Murid || []).map(m => idKey(m.ID_Murid)).filter(Boolean));
+  const selectedIds = new Set(parseIdList(k.Anggota_IDs).map(idKey).filter(mid => validMuridSet.has(mid)));
+  const mapelMap = parseMapelAnggota(k.Mapel_Anggota);
   const activeMurids = (STATE.data?.Murid || [])
-    .filter(m => m.Status === 'Aktif' || selectedIds.has(m.ID_Murid))
+    .filter(m => m.Status === 'Aktif' || selectedIds.has(idKey(m.ID_Murid)))
     .sort((a, b) => String(a.Nama).localeCompare(String(b.Nama)));
 
   openModal(`
@@ -1444,14 +1622,14 @@ function openKelompokModal(id = '') {
           <label class="block text-xs font-semibold text-slate-600 mb-1">Default Pengajar (untuk jadwal)</label>
           <select name="Default_Pengajar" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand">
             <option value="">-- Tidak Ada --</option>
-            ${(STATE.data?.Pengajar || []).map(p => `<option value="${esc(p.ID_Pengajar)}" ${k.Default_Pengajar === p.ID_Pengajar ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
+            ${(STATE.data?.Pengajar || []).map(p => `<option value="${esc(p.ID_Pengajar)}" ${sameId(k.Default_Pengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
           </select>
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Default Ruangan (untuk jadwal)</label>
           <select name="Default_Ruangan" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand">
             <option value="">-- Tidak Ada --</option>
-            ${(STATE.data?.Ruangan || []).map(r => `<option value="${esc(r.ID_Ruangan)}" ${k.Default_Ruangan === r.ID_Ruangan ? 'selected' : ''}>${esc(r.Nama_Ruang)}</option>`).join('')}
+            ${(STATE.data?.Ruangan || []).map(r => `<option value="${esc(r.ID_Ruangan)}" ${sameId(k.Default_Ruangan, r.ID_Ruangan) ? 'selected' : ''}>${esc(r.Nama_Ruang)}</option>`).join('')}
           </select>
         </div>
 
@@ -1472,22 +1650,34 @@ function openKelompokModal(id = '') {
 
         <div class="sm:col-span-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <label class="text-xs font-extrabold text-slate-800">Pilih Anggota Murid (<span id="klp-selected-count">${selectedIds.size}</span> dipilih)</label>
+            <div>
+              <label class="text-xs font-extrabold text-slate-800 block">Pilih Anggota Murid (<span id="klp-selected-count">${selectedIds.size}</span> dipilih)</label>
+              <p class="text-[10px] text-slate-500">Opsional: isi mapel khusus per murid jika anggota kelompok mengambil mapel berbeda.</p>
+            </div>
             <input type="text" placeholder="Cari murid..." oninput="filterKelompokMemberList(this.value)" class="px-2.5 py-1 rounded-lg border border-slate-300 text-xs bg-white" />
           </div>
           ${activeMurids.length === 0 ? `<p class="text-xs text-slate-400">Belum ada murid aktif.</p>` : `
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
-              ${activeMurids.map(m => `
-                <label data-klp-member-row data-search="${esc(normKey(`${m.Nama} ${m.Jenjang} ${m.Kelas_Kelompok}`))}" class="flex items-center gap-2 p-2 rounded-lg bg-white border border-slate-200 hover:border-slate-300 cursor-pointer text-xs">
-                  <input type="checkbox" name="anggota_cb" value="${esc(m.ID_Murid)}" ${selectedIds.has(m.ID_Murid) ? 'checked' : ''}
-                    onchange="document.getElementById('klp-selected-count').textContent=document.querySelectorAll('#form-kelompok input[name=anggota_cb]:checked').length"
-                    class="w-4 h-4 rounded accent-[var(--brand)] shrink-0" />
-                  <span class="min-w-0">
-                    <span class="font-bold text-slate-900 block truncate">${esc(m.Nama)}${m.Status !== 'Aktif' ? ' <span class="text-slate-400 font-normal">(Nonaktif)</span>' : ''}</span>
-                    <span class="text-[10px] text-slate-500">${esc(m.Jenjang || '-')} • ${esc(m.Kelas_Kelompok || '-')}</span>
-                  </span>
-                </label>
-              `).join('')}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto pr-1">
+              ${activeMurids.map(m => {
+                const mKey = idKey(m.ID_Murid);
+                const isChecked = selectedIds.has(mKey);
+                const curMapel = mapelMap[mKey] || '';
+                return `
+                  <div data-klp-member-row data-search="${esc(normKey(`${m.Nama} ${m.Jenjang} ${m.Kelas_Kelompok} ${curMapel}`))}" class="p-2 rounded-lg bg-white border border-slate-200 hover:border-slate-300 text-xs">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" name="anggota_cb" value="${esc(mKey)}" ${isChecked ? 'checked' : ''}
+                        onchange="toggleKelompokMemberMapel(this)"
+                        class="w-4 h-4 rounded accent-[var(--brand)] shrink-0" />
+                      <span class="min-w-0">
+                        <span class="font-bold text-slate-900 block truncate">${esc(m.Nama)}${m.Status !== 'Aktif' ? ' <span class="text-slate-400 font-normal">(Nonaktif)</span>' : ''}</span>
+                        <span class="text-[10px] text-slate-500">${esc(m.Jenjang || '-')} • ${esc(m.Kelas_Kelompok || '-')}</span>
+                      </span>
+                    </label>
+                    <input type="text" data-mapel-for="${esc(mKey)}" value="${esc(curMapel)}" placeholder="Mapel khusus murid (opsional)" ${isChecked ? '' : 'disabled'}
+                      class="mt-1.5 w-full px-2 py-1 rounded-md border border-slate-200 text-[11px] bg-slate-50 focus:bg-white ring-brand ${isChecked ? '' : 'hidden'}" />
+                  </div>
+                `;
+              }).join('')}
             </div>
           `}
         </div>
@@ -1511,14 +1701,30 @@ function openKelompokModal(id = '') {
   document.getElementById('form-kelompok').onsubmit = async (e) => {
     e.preventDefault();
     await withFormLock(e.target, async () => {
-      const checked = Array.from(e.target.querySelectorAll('input[name="anggota_cb"]:checked')).map(el => el.value);
+      const checked = Array.from(e.target.querySelectorAll('input[name="anggota_cb"]:checked')).map(el => idKey(el.value));
+      const mapelInputs = Array.from(e.target.querySelectorAll('input[data-mapel-for]'));
+      const mapelObj = {};
+      checked.forEach(mid => {
+        const inp = mapelInputs.find(el => sameId(el.dataset.mapelFor, mid));
+        const val = String(inp?.value || '').trim();
+        if (val) mapelObj[mid] = val;
+      });
+
       const fd = Object.fromEntries(new FormData(e.target).entries());
       delete fd.anggota_cb;
       fd.Nama_Kelompok = String(fd.Nama_Kelompok || '').trim();
       fd.Catatan = String(fd.Catatan || '').trim();
       if (!fd.Nama_Kelompok) return showToast('Nama kelompok wajib diisi.', 'warning');
 
+      const dupKlp = getKelompokList().find(x =>
+        normKey(x.Nama_Kelompok) === normKey(fd.Nama_Kelompok) && !sameId(x.ID_Kelompok, fd.ID_Kelompok)
+      );
+      if (dupKlp) {
+        return showToast(`Nama kelompok "${fd.Nama_Kelompok}" sudah digunakan kelompok lain.`, 'warning');
+      }
+
       fd.Anggota_IDs = serializeIdList(checked);
+      fd.Mapel_Anggota = Object.keys(mapelObj).length ? JSON.stringify(mapelObj) : '';
       fd.Tarif_Kelompok = (!fd.Skema_Biaya_Kelompok || fd.Skema_Biaya_Kelompok === 'Ikut Murid') ? 0 : Math.max(0, Number(fd.Tarif_Kelompok || 0));
 
       try {
@@ -1541,7 +1747,7 @@ function openKelompokModal(id = '') {
  */
 function openUserFromPengajarEl(el) {
   if (!el) return;
-  const p = (STATE.data?.Pengajar || []).find(x => x.ID_Pengajar === el.dataset.id);
+  const p = (STATE.data?.Pengajar || []).find(x => sameId(x.ID_Pengajar, el.dataset.id));
   if (!p) return;
   openUserModal('', { ID_Pengajar: p.ID_Pengajar, Nama_Tampil: p.Nama, Role: 'Pengajar' });
 }
@@ -1557,8 +1763,8 @@ function renderMasterHTML() {
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         ${(STATE.data?.Pengajar || []).map(p => {
-          const linkedUser = p.ID_Pengajar
-            ? (STATE.data?.Users || []).find(u => u.ID_Pengajar === p.ID_Pengajar)
+          const linkedUser = idKey(p.ID_Pengajar)
+            ? (STATE.data?.Users || []).find(u => sameId(u.ID_Pengajar, p.ID_Pengajar))
             : null;
           const isNonaktif = p.Status === 'Nonaktif';
           return `
@@ -1617,7 +1823,7 @@ function renderMasterHTML() {
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         ${(STATE.data?.Users || []).map(u => {
-          const linked = u.ID_Pengajar ? (STATE.data?.Pengajar || []).find(p => p.ID_Pengajar === u.ID_Pengajar) : null;
+          const linked = idKey(u.ID_Pengajar) ? (STATE.data?.Pengajar || []).find(p => sameId(p.ID_Pengajar, u.ID_Pengajar)) : null;
           return `
             <div class="bg-white rounded-2xl p-4 border border-slate-200 flex items-center justify-between gap-3 shadow-xs">
               <div class="flex items-center gap-3 min-w-0">
@@ -1653,7 +1859,7 @@ function renderMasterHTML() {
 }
 
 function openPengajarModal(id = '') {
-  const ex = (STATE.data?.Pengajar || []).find(p => p.ID_Pengajar === id);
+  const ex = id ? (STATE.data?.Pengajar || []).find(p => sameId(p.ID_Pengajar, id)) : null;
   const autoHex = getRecommendedTeacherColors('', 1)[0]?.hex || '#2563eb';
   const p = ex || { ID_Pengajar: '', Nama: '', Mapel_Utama: '', No_WA: '', Warna_Hex: autoHex, Status: 'Aktif' };
 
@@ -1722,7 +1928,7 @@ function openPengajarModal(id = '') {
 }
 
 function openRuanganModal(id = '') {
-  const ex = (STATE.data?.Ruangan || []).find(r => r.ID_Ruangan === id);
+  const ex = id ? (STATE.data?.Ruangan || []).find(r => sameId(r.ID_Ruangan, id)) : null;
   const r = ex || { ID_Ruangan: '', Nama_Ruang: '', Kapasitas: 10, Tipe: 'Offline', Status: 'Aktif' };
 
   openModal(`
@@ -1787,6 +1993,17 @@ function openRuanganModal(id = '') {
   };
 }
 
+function handleUserRoleChange(role) {
+  const f = document.getElementById('form-user');
+  if (!f) return;
+  if (role === 'Admin') {
+    f.elements.ID_Pengajar.value = '';
+  } else if (role === 'Pengajar' && !f.elements.ID_User.value && !f.elements.ID_Pengajar.value) {
+    f.elements.ID_Pengajar.value = '__NEW__';
+  }
+  syncUserColorSection();
+}
+
 function syncUserColorSection() {
   const f = document.getElementById('form-user');
   const box = document.getElementById('user-color-section');
@@ -1802,7 +2019,7 @@ function syncUserColorSection() {
     return;
   }
 
-  const linked = pgjId ? (STATE.data?.Pengajar || []).find(x => x.ID_Pengajar === pgjId) : null;
+  const linked = pgjId ? (STATE.data?.Pengajar || []).find(x => sameId(x.ID_Pengajar, pgjId)) : null;
   if (linked && role === 'Pengajar') {
     const curHex = linked.Warna_Hex || getRecommendedTeacherColors(linked.ID_Pengajar, 1)[0]?.hex || '#2563eb';
     box.classList.remove('hidden');
@@ -1818,12 +2035,12 @@ function syncUserColorSection() {
 function autoFillUserNameFromPengajar(idPengajar) {
   const f = document.getElementById('form-user');
   if (!f || !idPengajar || idPengajar === '__NEW__' || f.elements.Nama_Tampil.value.trim()) return;
-  const p = (STATE.data?.Pengajar || []).find(x => x.ID_Pengajar === idPengajar);
+  const p = (STATE.data?.Pengajar || []).find(x => sameId(x.ID_Pengajar, idPengajar));
   if (p) f.elements.Nama_Tampil.value = p.Nama;
 }
 
 function openUserModal(id = '', prefill = null) {
-  const ex = (STATE.data?.Users || []).find(u => u.ID_User === id);
+  const ex = id ? (STATE.data?.Users || []).find(u => sameId(u.ID_User, id)) : null;
   const u = ex || {
     ID_User: '',
     Username: '',
@@ -1845,7 +2062,7 @@ function openUserModal(id = '', prefill = null) {
           ${renderAvatarHTML(ex, 'w-12 h-12', 'text-sm')}
           <div class="flex flex-wrap gap-2">
             <label class="px-3 py-1.5 rounded-lg bg-brand text-white text-xs font-semibold cursor-pointer">
-              <input type="file" accept="image/*" class="hidden" data-id="${esc(ex.ID_User)}" onchange="handleAvatarUpload(this.files[0], this.dataset.id, 'user')" />
+              <input type="file" accept="image/*" class="hidden" data-id="${esc(ex.ID_User)}" onchange="handleAvatarUpload(this.files[0], this.dataset.id, 'user'); this.value='';" />
               Ganti Foto
             </label>
             ${(ex.Foto_URL || ex.Foto_File_ID) ? `<button type="button" data-id="${esc(ex.ID_User)}" onclick="handleAvatarDelete(this.dataset.id, 'user')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">Hapus Foto</button>` : ''}
@@ -1871,7 +2088,7 @@ function openUserModal(id = '', prefill = null) {
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-semibold text-slate-600 mb-1">Role</label>
-            <select name="Role" onchange="syncUserColorSection()" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand">
+            <select name="Role" onchange="handleUserRoleChange(this.value)" class="w-full px-3 py-2 rounded-xl border border-slate-300 ring-brand">
               ${['Admin', 'Pengajar'].map(r => `<option value="${r}" ${u.Role === r ? 'selected' : ''}>${r}</option>`).join('')}
             </select>
           </div>
@@ -1881,15 +2098,15 @@ function openUserModal(id = '', prefill = null) {
               <option value="">-- Tidak Ada --</option>
               <option value="__NEW__" ${!ex && !u.ID_Pengajar && u.Role === 'Pengajar' ? 'selected' : ''}>+ Buat Pengajar Baru Otomatis</option>
               ${(STATE.data?.Pengajar || []).map(p => {
-                const owner = usersList.find(x => x.ID_Pengajar === p.ID_Pengajar && x.ID_User !== u.ID_User);
-                return `<option value="${esc(p.ID_Pengajar)}" ${u.ID_Pengajar === p.ID_Pengajar ? 'selected' : ''}>${esc(p.Nama)}${owner ? ` (tertaut @${esc(owner.Username)})` : ''}</option>`;
+                const owner = usersList.find(x => sameId(x.ID_Pengajar, p.ID_Pengajar) && !sameId(x.ID_User, u.ID_User));
+                return `<option value="${esc(p.ID_Pengajar)}" ${sameId(u.ID_Pengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}${owner ? ` (tertaut @${esc(owner.Username)})` : ''}</option>`;
               }).join('')}
             </select>
           </div>
         </div>
         <div id="user-color-section" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200"></div>
         <div class="flex items-center justify-between pt-3 border-t border-slate-100">
-          ${ex && ex.ID_User !== STATE.user.ID_User ? `<button type="button" data-sheet="Users" data-id="${esc(u.ID_User)}" data-label="Akun" onclick="deleteMasterRowFromEl(this)" class="text-xs font-bold text-rose-600">Hapus Akun</button>` : '<span></span>'}
+          ${ex && !sameId(ex.ID_User, STATE.user?.ID_User) ? `<button type="button" data-sheet="Users" data-id="${esc(u.ID_User)}" data-label="Akun" onclick="deleteMasterRowFromEl(this)" class="text-xs font-bold text-rose-600">Hapus Akun</button>` : '<span></span>'}
           <div class="flex gap-2">
             <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold">Batal</button>
             <button type="submit" class="px-4 py-2 rounded-xl bg-brand hover-brand text-white text-xs font-bold">Simpan</button>
@@ -1904,6 +2121,7 @@ function openUserModal(id = '', prefill = null) {
   document.getElementById('form-user').onsubmit = async (e) => {
     e.preventDefault();
     await withFormLock(e.target, async () => {
+      let createdPgjIdNow = '';
       try {
         const form = e.target;
         const fd = Object.fromEntries(new FormData(form).entries());
@@ -1912,19 +2130,31 @@ function openUserModal(id = '', prefill = null) {
 
         fd.Nama_Tampil = String(fd.Nama_Tampil || '').trim();
         fd.Username = String(fd.Username || '').trim();
+        const rawPassword = String(fd.Password || '');
+        const trimmedPassword = rawPassword.trim();
+
         if (!fd.Nama_Tampil || !fd.Username) {
           return showToast('Nama tampil dan username wajib diisi.', 'warning');
         }
         if (/\s/.test(fd.Username)) {
           return showToast('Username tidak boleh mengandung spasi.', 'warning');
         }
-        if (fd.Password && fd.Password.length < 4) {
-          return showToast('Password minimal 4 karakter.', 'warning');
+        if (!ex) {
+          if (trimmedPassword.length < 4) {
+            return showToast('Password minimal 4 karakter dan tidak boleh hanya spasi.', 'warning');
+          }
+          fd.Password = trimmedPassword;
+        } else if (rawPassword.length > 0) {
+          if (trimmedPassword.length < 4) {
+            return showToast('Password baru minimal 4 karakter (atau kosongkan jika tidak ingin mengubah).', 'warning');
+          }
+          fd.Password = trimmedPassword;
+        } else {
+          delete fd.Password;
         }
 
-        // Validasi duplikat username & tautan pengajar SEBELUM membuat data pengajar baru
         const dupUname = (STATE.data?.Users || []).find(x =>
-          String(x.Username || '').trim().toLowerCase() === fd.Username.toLowerCase() && x.ID_User !== fd.ID_User
+          String(x.Username || '').trim().toLowerCase() === fd.Username.toLowerCase() && !sameId(x.ID_User, fd.ID_User)
         );
         if (dupUname) {
           return showToast(`Username @${fd.Username} sudah digunakan akun lain.`, 'warning');
@@ -1934,7 +2164,7 @@ function openUserModal(id = '', prefill = null) {
           return showToast('Pilih pengajar atau pilih "+ Buat Pengajar Baru Otomatis".', 'warning');
         }
         const dupPgj = (STATE.data?.Users || []).find(x =>
-          fd.ID_Pengajar && fd.ID_Pengajar !== '__NEW__' && x.ID_Pengajar === fd.ID_Pengajar && x.ID_User !== fd.ID_User
+          fd.ID_Pengajar && fd.ID_Pengajar !== '__NEW__' && sameId(x.ID_Pengajar, fd.ID_Pengajar) && !sameId(x.ID_User, fd.ID_User)
         );
         if (dupPgj) {
           return showToast(`Pengajar tersebut sudah ditautkan ke akun @${dupPgj.Username}.`, 'warning');
@@ -1959,10 +2189,11 @@ function openUserModal(id = '', prefill = null) {
             }
             if (!linkedId) throw new Error('Data pengajar baru gagal terbaca.');
             fd.ID_Pengajar = linkedId;
+            createdPgjIdNow = linkedId;
             form.dataset.createdPengajarId = linkedId;
           }
         } else if (fd.ID_Pengajar && fd.Role === 'Pengajar' && chosenColor) {
-          const linked = (STATE.data?.Pengajar || []).find(x => x.ID_Pengajar === fd.ID_Pengajar);
+          const linked = (STATE.data?.Pengajar || []).find(x => sameId(x.ID_Pengajar, fd.ID_Pengajar));
           if (linked && normalizeHex(linked.Warna_Hex) !== chosenColor) {
             await apiPost('upsertRow', {
               sheet: 'Pengajar',
@@ -1972,13 +2203,22 @@ function openUserModal(id = '', prefill = null) {
           }
         }
 
-        if (ex && !fd.Password) delete fd.Password;
         await apiPost('upsertRow', { sheet: 'Users', data: fd, actor: STATE.user.Nama_Tampil });
+        delete form.dataset.createdPengajarId;
         await refreshData({ silent: true });
+        if (sameId(fd.ID_User, STATE.user?.ID_User)) {
+          syncSelfSessionAfterRefresh();
+        }
         closeModal();
         renderAppShell();
         showToast('Akun login disimpan!');
       } catch (err) {
+        if (createdPgjIdNow) {
+          try {
+            await apiPost('deleteRow', { sheet: 'Pengajar', id: createdPgjIdNow, actor: STATE.user.Nama_Tampil }, { silent: true });
+            delete e.target.dataset.createdPengajarId;
+          } catch (_) {}
+        }
         showToast(err.message, 'error');
       }
     });
@@ -2005,6 +2245,31 @@ async function handleIdentitasSubmit(e) {
       if (k !== 'Template_WA_Tagihan') fd[k] = String(fd[k] || '').trim();
     });
     await saveSettingKeys(fd, 'Identitas & tema disimpan!');
+  });
+}
+
+async function handleSchedulePrefSubmit(e) {
+  e.preventDefault();
+  await withFormLock(e.target, async () => {
+    const fd = new FormData(e.target);
+    const timeFormat = String(fd.get('Time_Format') || '24h') === '12h' ? '12h' : '24h';
+    const showSundayBool = Boolean(fd.get('Show_Sunday'));
+    const showSundayStr = showSundayBool ? 'true' : 'false';
+
+    if (STATE.filters) {
+      STATE.filters.timeFormat = timeFormat;
+      STATE.filters.showSunday = showSundayBool;
+      if (!showSundayBool && STATE.filters.mobileScheduleDay === 'Minggu') {
+        STATE.filters.mobileScheduleDay = 'Senin';
+      }
+    }
+    safeAdminStorageSet('bp_time_format', timeFormat);
+    safeAdminStorageSet('bp_show_sunday', showSundayStr);
+
+    await saveSettingKeys(
+      { Time_Format: timeFormat, Show_Sunday: showSundayStr },
+      'Preferensi tampilan jadwal disimpan!'
+    );
   });
 }
 
@@ -2079,7 +2344,7 @@ function renderPengaturanHTML() {
                 <input type="file" accept="image/*" class="hidden" onchange="handleLogoUpload(this.files[0]); this.value='';" />
                 Upload Logo
               </label>
-              ${(st.Logo_URL || st.Logo_File_ID) ? `<button type="button" onclick="handleLogoDelete()" class="px-3.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">Hapus Logo</button>` : ''}
+              ${(st.Logo_URL || st.Logo_File_ID || st.Logo_Data) ? `<button type="button" onclick="handleLogoDelete()" class="px-3.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">Hapus Logo</button>` : ''}
             </div>
           </div>
         </div>
@@ -2140,8 +2405,8 @@ function renderPengaturanHTML() {
                 ${esc(w.label)}
               </label>
               <div class="flex gap-1">
-                <button type="button" onclick="moveDashboardWidget(${idx}, -1)" ${idx === 0 ? 'disabled class="px-2 py-1 rounded bg-slate-100 text-slate-300"' : 'class="px-2 py-1 rounded bg-white border border-slate-300 font-bold"'}>↑</button>
-                <button type="button" onclick="moveDashboardWidget(${idx}, 1)" ${idx === cfg.widgets.length - 1 ? 'disabled class="px-2 py-1 rounded bg-slate-100 text-slate-300"' : 'class="px-2 py-1 rounded bg-white border border-slate-300 font-bold"'}>↓</button>
+                <button type="button" data-dash-move-btn onclick="moveDashboardWidget(${idx}, -1)" ${idx === 0 ? 'disabled class="px-2 py-1 rounded bg-slate-100 text-slate-300"' : 'class="px-2 py-1 rounded bg-white border border-slate-300 font-bold"'}>↑</button>
+                <button type="button" data-dash-move-btn onclick="moveDashboardWidget(${idx}, 1)" ${idx === cfg.widgets.length - 1 ? 'disabled class="px-2 py-1 rounded bg-slate-100 text-slate-300"' : 'class="px-2 py-1 rounded bg-white border border-slate-300 font-bold"'}>↓</button>
               </div>
             </div>
           `).join('')}
@@ -2157,10 +2422,39 @@ function renderPengaturanHTML() {
     const pubUrl = new URL(window.location.href);
     pubUrl.searchParams.set('mode', 'public');
     const pubUrlStr = pubUrl.toString();
-    const oldCount = (STATE.data?.Jadwal_Sesi || []).filter(s => isOlderThan90Days(s.Tanggal)).length;
+    const oldCount = (STATE.data?.Jadwal_Sesi || []).filter(s => isDateOlderThanDays(s.Tanggal, 95)).length;
+    const curTimeFmt = String(STATE.filters?.timeFormat || st.Time_Format || '24h').toLowerCase() === '12h' ? '12h' : '24h';
+    const showSunday = typeof isSundayVisible === 'function'
+      ? isSundayVisible()
+      : String(st.Show_Sunday ?? 'false').toLowerCase() === 'true';
 
     bodyHtml = `
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <form id="form-schedule-pref" onsubmit="handleSchedulePrefSubmit(event)" class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3 text-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="text-sm font-extrabold text-slate-900">Preferensi Tampilan Jadwal</h4>
+              <p class="text-xs text-slate-500">Berlaku pada jadwal internal, halaman jadwal publik, dan rincian jam sesi.</p>
+            </div>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-brand hover-brand text-white text-xs font-bold">Simpan Tampilan</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Format Jam</label>
+              <select name="Time_Format" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
+                <option value="24h" ${curTimeFmt === '24h' ? 'selected' : ''}>24 Jam (contoh: 14:30 – 16:00)</option>
+                <option value="12h" ${curTimeFmt === '12h' ? 'selected' : ''}>12 Jam (contoh: 02:30 PM – 04:00 PM)</option>
+              </select>
+            </div>
+            <div class="flex items-end">
+              <label class="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 cursor-pointer">
+                <input type="checkbox" name="Show_Sunday" value="true" ${showSunday ? 'checked' : ''} class="w-4 h-4 rounded accent-[var(--brand)] shrink-0" />
+                Tampilkan Kolom Hari Minggu di Jadwal
+              </label>
+            </div>
+          </div>
+        </form>
+
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
           <h4 class="text-sm font-extrabold text-slate-900">Link Jadwal Publik (Tanpa Login)</h4>
           <p class="text-xs text-slate-500">Bagikan tautan ini ke orang tua atau murid untuk melihat jadwal secara read-only (tanpa data keuangan/kontak privat).</p>
@@ -2176,7 +2470,7 @@ function renderPengaturanHTML() {
           <p class="text-xs text-slate-500">Terdeteksi <strong>${oldCount}</strong> sesi jadwal berusia lebih dari 95 hari (~3 bulan). Menghapus jadwal lama membuat sinkronisasi tetap cepat.</p>
           <div class="flex flex-wrap gap-2">
             <button type="button" onclick="handleCleanOldSchedules()" class="px-4 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">Bersihkan Jadwal &gt; 95 Hari</button>
-            <button type="button" onclick="localStorage.removeItem(STORAGE_KEY_CACHE); handleManualRefresh();" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold">Reset Cache Browser</button>
+            <button type="button" onclick="resetBrowserCacheAndRefresh()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold">Reset Cache Browser</button>
           </div>
         </div>
 
@@ -2228,7 +2522,7 @@ function toggleProgramFeeFields() {
 
 function openProgramModal(id = '') {
   const list = getProgramConfigList();
-  const ex = id ? list.find(x => x.id === id) : null;
+  const ex = id ? list.find(x => sameId(x.id, id)) : null;
   const defTiers = { '1': 20000, '2': 25000, '3': 30000, '4': 35000, '5': 40000, '6': 45000, '7': 50000, '8': 50000, '9+': 50000 };
   const p = ex || {
     id: '', name: '', color: '#2563eb', defaultTipe: 'Offline', defaultSkema: 'Per Pertemuan',
@@ -2331,7 +2625,7 @@ function openProgramModal(id = '') {
       if (!prgName) return showToast('Nama program wajib diisi.', 'warning');
 
       const curList = getProgramConfigList();
-      const dup = curList.find(x => normKey(x.name) === normKey(prgName) && (!ex || x.id !== ex.id));
+      const dup = curList.find(x => normKey(x.name) === normKey(prgName) && (!ex || !sameId(x.id, ex.id)));
       if (dup) return showToast(`Program "${prgName}" sudah ada.`, 'warning');
 
       const tiers = {};
@@ -2350,7 +2644,7 @@ function openProgramModal(id = '') {
       };
 
       const next = [...curList];
-      const idx = next.findIndex(x => x.id === item.id);
+      const idx = next.findIndex(x => sameId(x.id, item.id));
       if (idx >= 0) next[idx] = item;
       else next.push(item);
 
@@ -2361,7 +2655,7 @@ function openProgramModal(id = '') {
 }
 
 function deleteProgramConfig(id) {
-  const cur = getProgramConfigList().find(x => x.id === id);
+  const cur = getProgramConfigList().find(x => sameId(x.id, id));
   const usedCount = cur
     ? (STATE.data?.Murid || []).filter(m => normKey(m.Program) === normKey(cur.name)).length
       + getKelompokList().filter(k => normKey(k.Program) === normKey(cur.name)).length
@@ -2371,20 +2665,33 @@ function deleteProgramConfig(id) {
     : 'Program ini akan dihapus dari daftar pengaturan.';
 
   openConfirmModal('Hapus Program?', msg, async () => {
-    const next = getProgramConfigList().filter(x => x.id !== id);
+    const next = getProgramConfigList().filter(x => !sameId(x.id, id));
     await saveSettingKeys({ Program_Config: JSON.stringify(next) }, 'Program dihapus.');
   }, 'Ya, Hapus');
 }
 
 async function moveDashboardWidget(idx, delta) {
+  if (__movingDashboardWidget) return;
   const form = document.getElementById('form-dash-cfg');
   const cfg = readDashboardFormToConfig(form);
   const target = idx + delta;
   if (target < 0 || target >= cfg.widgets.length) return;
-  const tmp = cfg.widgets[idx];
-  cfg.widgets[idx] = cfg.widgets[target];
-  cfg.widgets[target] = tmp;
-  await saveSettingKeys({ Dashboard_Config: JSON.stringify(cfg) }, 'Urutan widget Dashboard diperbarui.');
+
+  __movingDashboardWidget = true;
+  const btns = form ? Array.from(form.querySelectorAll('[data-dash-move-btn]')) : [];
+  btns.forEach(btn => {
+    btn.disabled = true;
+    btn.classList.add('opacity-50', 'cursor-not-allowed');
+  });
+
+  try {
+    const tmp = cfg.widgets[idx];
+    cfg.widgets[idx] = cfg.widgets[target];
+    cfg.widgets[target] = tmp;
+    await saveSettingKeys({ Dashboard_Config: JSON.stringify(cfg) }, 'Urutan widget Dashboard diperbarui.');
+  } finally {
+    __movingDashboardWidget = false;
+  }
 }
 
 async function handleLogoUpload(file) {
@@ -2394,7 +2701,11 @@ async function handleLogoUpload(file) {
   }
   try {
     showLoading(true, 'Mengunggah logo ke Google Drive...');
-    const comp = await compressImageFile(file, { maxSize: 480, quality: 0.9, keepPng: true });
+    let comp = await compressImageFile(file, { maxSize: 220, quality: 0.82, keepPng: true });
+    const estLen = String(comp?.base64Data || '').length + String(comp?.mimeType || '').length + 16;
+    if (estLen > 46000) {
+      comp = await compressImageFile(file, { maxSize: 180, quality: 0.72, keepPng: false });
+    }
     await apiPost('uploadAsset', {
       type: 'logo',
       targetId: 'bimbel',
@@ -2446,7 +2757,6 @@ function handleCleanOldSchedules() {
         const res = await apiPost('cleanOldSchedules', { actor: STATE.user.Nama_Tampil });
         await refreshData({ silent: true });
 
-        // Sekaligus rapikan override fee milik sesi yang sudah terhapus
         const rawOv = getSessionFeeOverridesMap();
         const prunedOv = pruneSessionFeeOverridesMap(rawOv);
         if (Object.keys(prunedOv).length !== Object.keys(rawOv).length) {
