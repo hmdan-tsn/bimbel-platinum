@@ -1,6 +1,7 @@
 /**
  * =========================================================================
  * BIMBEL PLATINUM — SHELL (INIT, LOGIN, PUBLIK, NAVIGASI, PROFIL & DASHBOARD)
+ * Versi Revisi Tahap 3 — Selaras Code.gs V2.2 & app-core.js
  * =========================================================================
  */
 
@@ -42,6 +43,34 @@ function shellFormatTimeRange(start, end) {
   return `${start || ''}–${end || ''}`;
 }
 
+function resetUserFilters() {
+  const today = new Date();
+  const todayDay = getHariName(today);
+  STATE.filters.weekKey = getCurrentWeekObj().key;
+  STATE.filters.mobileScheduleDay = todayDay === 'Minggu' ? 'Senin' : todayDay;
+  STATE.filters.pengajar = '';
+  STATE.filters.kategori = '';
+  STATE.filters.kelas = '';
+  STATE.filters.showSunday = null;
+  STATE.filters.timeFormat = '';
+  STATE.filters.absenWeekKey = getCurrentWeekObj().key;
+  STATE.filters.absenStatus = '';
+  STATE.filters.rekapRange = 'minggu_ini';
+  STATE.filters.rekapPengajar = '';
+  STATE.filters.rekapSearch = '';
+  STATE.filters.bulan = toYMD(today).slice(0, 7);
+  STATE.filters.tagihanStatus = '';
+  STATE.filters.tagihanSearch = '';
+  STATE.filters.feePengajar = '';
+  STATE.filters.muridSearch = '';
+  STATE.filters.muridStatus = '';
+  STATE.filters.muridProgram = '';
+  STATE.filters.muridIncomplete = false;
+  STATE.filters.kelompokSearch = '';
+  STATE.filters.kelompokProgram = '';
+  STATE.filters.kelompokStatus = '';
+}
+
 // Lindungi draft jadwal agar tidak hilang bila tab tidak sengaja ditutup / di-reload
 window.addEventListener('beforeunload', (e) => {
   if (safeDraftCount() > 0) {
@@ -72,27 +101,25 @@ async function initApp() {
 
   // Cek sesi login tersimpan (kompatibel format wrapper maupun objek langsung)
   try {
-    const rawSession = localStorage.getItem(STORAGE_KEY_SESSION);
+    const rawSession = safeStorageGet(STORAGE_KEY_SESSION);
     if (rawSession) {
       const parsed = JSON.parse(rawSession);
       const u = (parsed && parsed.user) ? parsed.user : parsed;
-      if (u && u.ID_User && u.authToken) {
+      if (u && idKey(u.ID_User) && u.authToken) {
         STATE.user = u;
-        if (!parsed.user) {
-          localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user: u }));
-        }
+        saveSessionToStorage();
       } else {
-        localStorage.removeItem(STORAGE_KEY_SESSION);
+        safeStorageRemove(STORAGE_KEY_SESSION);
       }
     }
   } catch (e) {
-    localStorage.removeItem(STORAGE_KEY_SESSION);
+    safeStorageRemove(STORAGE_KEY_SESSION);
   }
 
   if (!STATE.user) {
     // Muat cache hanya untuk tema/logo halaman login jika ada
     try {
-      const rawCache = localStorage.getItem(STORAGE_KEY_CACHE);
+      const rawCache = safeStorageGet(STORAGE_KEY_CACHE);
       if (rawCache) {
         const c = JSON.parse(rawCache);
         if (c?.data?.Setting) {
@@ -108,10 +135,10 @@ async function initApp() {
   // Jika sudah login: render cepat dari cache jika tersedia, lalu sinkronkan background
   let hasCache = false;
   try {
-    const rawCache = localStorage.getItem(STORAGE_KEY_CACHE);
+    const rawCache = safeStorageGet(STORAGE_KEY_CACHE);
     if (rawCache) {
       const c = JSON.parse(rawCache);
-      if (c && c.data && c.userId === STATE.user.ID_User) {
+      if (c && c.data && sameId(c.userId, STATE.user.ID_User)) {
         STATE.data = c.data;
         STATE.lastSyncTime = c.time || '';
         STATE.syncStatus = 'synced';
@@ -126,7 +153,7 @@ async function initApp() {
     renderAppShell();
     try {
       await refreshData({ silent: true });
-      if (safeDraftCount() === 0) renderAppShell();
+      if (STATE.user && safeDraftCount() === 0) renderAppShell();
     } catch (err) {
       if (err?.authExpired) return;
       STATE.syncStatus = 'offline';
@@ -136,7 +163,7 @@ async function initApp() {
   } else {
     try {
       await refreshData({ silent: false });
-      renderAppShell();
+      if (STATE.user) renderAppShell();
     } catch (err) {
       if (err?.authExpired) return;
       renderFatalState('Gagal Menyinkronkan Data', err.message, () => initApp(), false);
@@ -160,10 +187,10 @@ function renderFatalState(title, message, onRetry, showLoginLink = false) {
         <h2 class="text-lg font-extrabold text-slate-900">${esc(title)}</h2>
         <p class="text-sm text-slate-600">${esc(message)}</p>
         <div class="flex flex-wrap justify-center gap-2 pt-2">
-          <button onclick="window.__fatalRetry()" class="px-5 py-2.5 rounded-xl bg-brand hover-brand text-white text-sm font-bold">Coba Lagi</button>
+          <button type="button" onclick="window.__fatalRetry()" class="px-5 py-2.5 rounded-xl bg-brand hover-brand text-white text-sm font-bold">Coba Lagi</button>
           ${showLoginLink
-            ? `<button onclick="goToLoginFromPublic()" class="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold">Ke Login</button>`
-            : `<button onclick="logout()" class="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold">Keluar</button>`}
+            ? `<button type="button" onclick="goToLoginFromPublic()" class="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold">Ke Login</button>`
+            : `<button type="button" onclick="logout()" class="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold">Keluar</button>`}
         </div>
       </div>
     </div>
@@ -176,67 +203,27 @@ function renderFatalState(title, message, onRetry, showLoginLink = false) {
  * SINKRONISASI DATA & SESI PENGGUNA
  * =========================================================================
  */
-async function refreshData({ silent = false, _reSyncedRole = false } = {}) {
+async function refreshData({ silent = false } = {}) {
   if (!STATE.user) return null;
   STATE.syncStatus = 'syncing';
   updateSyncStatusUI();
 
-  const prevRole = STATE.user.Role;
-  const prevIdPengajar = STATE.user.ID_Pengajar || '';
-
   try {
     const data = await apiPost('getAllData', {
-      role: prevRole,
-      idPengajar: prevIdPengajar
+      role: STATE.user.Role,
+      idPengajar: STATE.user.ID_Pengajar || ''
     }, { silent });
 
     const hasDraft = safeDraftCount() > 0 && Array.isArray(STATE.data?.Jadwal_Sesi);
     const preservedJadwal = hasDraft ? STATE.data.Jadwal_Sesi : null;
     STATE.data = hasDraft ? { ...data, Jadwal_Sesi: preservedJadwal } : data;
 
-    // Sinkronkan identitas user (termasuk Role & ID_Pengajar terbaru dari Admin)
-    let roleOrLinkChanged = false;
-    if (Array.isArray(data.Users) && STATE.user) {
-      const latestU = data.Users.find(u => u.ID_User === STATE.user.ID_User);
-      if (latestU) {
-        const nextRole = latestU.Role || STATE.user.Role;
-        const nextIdPengajar = latestU.ID_Pengajar || '';
-        roleOrLinkChanged = (nextRole !== prevRole) || (nextIdPengajar !== prevIdPengajar);
-
-        STATE.user = {
-          ...STATE.user,
-          Username: latestU.Username || STATE.user.Username,
-          Nama_Tampil: latestU.Nama_Tampil || STATE.user.Nama_Tampil,
-          Role: nextRole,
-          ID_Pengajar: nextIdPengajar,
-          Foto_URL: latestU.Foto_URL || '',
-          Foto_File_ID: latestU.Foto_File_ID || ''
-        };
-        localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user: STATE.user }));
-      }
-    }
-
-    // Jika Role / ID_Pengajar baru saja diubah Admin, tarik ulang data sesuai hak akses baru
-    if (roleOrLinkChanged && !_reSyncedRole) {
-      return await refreshData({ silent: true, _reSyncedRole: true });
-    }
+    // Sinkronkan identitas user (Nama, Role, ID_Pengajar, Foto) dari data server terbaru
+    syncSessionFromData();
 
     STATE.syncStatus = 'synced';
     if (!hasDraft) {
-      if (typeof saveDataToCache === 'function') {
-        saveDataToCache();
-      } else {
-        const now = new Date();
-        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-        STATE.lastSyncTime = timeStr;
-        try {
-          localStorage.setItem(STORAGE_KEY_CACHE, JSON.stringify({
-            userId: STATE.user.ID_User,
-            time: timeStr,
-            data
-          }));
-        } catch (e) {}
-      }
+      saveDataToCache();
     }
 
     applyTheme(data?.Setting?.Theme_Color || '#1d4ed8');
@@ -276,8 +263,10 @@ async function handleManualRefresh() {
     _isManualRefreshing = true;
     try {
       await refreshData();
-      renderAppShell();
-      showToast('Data berhasil diperbarui!');
+      if (STATE.user) {
+        renderAppShell();
+        showToast('Data berhasil diperbarui!');
+      }
     } catch (e) {
       if (e?.authExpired) return;
       showToast(e.message, 'error');
@@ -305,12 +294,13 @@ async function handleManualRefresh() {
 function logout() {
   const doLogout = () => {
     safeResetDraft();
-    localStorage.removeItem(STORAGE_KEY_SESSION);
-    localStorage.removeItem(STORAGE_KEY_CACHE);
+    safeStorageRemove(STORAGE_KEY_SESSION);
+    safeStorageRemove(STORAGE_KEY_CACHE);
     const savedSetting = STATE.data?.Setting ? { ...STATE.data.Setting } : null;
     STATE.user = null;
     STATE.data = savedSetting ? { Setting: savedSetting } : null;
     STATE.currentTab = 'dashboard';
+    resetUserFilters();
     closeMobileDrawer();
     renderLoginPage();
   };
@@ -407,12 +397,15 @@ function renderLoginPage() {
       const user = await apiPost('login', { username: fd.username.trim(), password: fd.password });
       STATE.user = user;
       STATE.currentTab = 'dashboard';
-      localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user }));
+      resetUserFilters();
+      saveSessionToStorage();
       await refreshData();
-      renderAppShell();
-      showToast(`Selamat datang, ${user.Nama_Tampil}!`);
+      if (STATE.user) {
+        renderAppShell();
+        showToast(`Selamat datang, ${STATE.user.Nama_Tampil}!`);
+      }
     } catch (err) {
-      showToast(err.message, 'error');
+      if (!err?.authExpired) showToast(err.message, 'error');
       if (submitBtn) submitBtn.disabled = false;
     }
   };
@@ -438,12 +431,14 @@ function renderPublicSchedulePage() {
     STATE.filters.weekKey = getCurrentWeekObj().key;
   }
   const curW = weeks.find(w => w.key === STATE.filters.weekKey) || getCurrentWeekObj();
-  const programs = Array.from(new Set((STATE.data?.Jadwal_Sesi || []).map(s => s.Kategori).filter(Boolean))).sort();
+  const programs = Array.from(new Set((STATE.data?.Jadwal_Sesi || []).map(s => String(s.Kategori || '').trim()).filter(Boolean)))
+    .sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' }));
 
   const filteredSessions = (STATE.data?.Jadwal_Sesi || []).filter(s => {
-    const inWeek = Boolean(s.Tanggal) && s.Tanggal >= curW.startDate && s.Tanggal <= curW.endDate;
-    const matchPgj = !STATE.filters.pengajar || s.ID_Pengajar === STATE.filters.pengajar;
-    const matchKat = !STATE.filters.kategori || s.Kategori === STATE.filters.kategori;
+    const tgl = normYmdKey(s.Tanggal);
+    const inWeek = Boolean(tgl) && tgl >= curW.startDate && tgl <= curW.endDate;
+    const matchPgj = !STATE.filters.pengajar || sameId(s.ID_Pengajar, STATE.filters.pengajar);
+    const matchKat = !STATE.filters.kategori || normKey(s.Kategori) === normKey(STATE.filters.kategori);
     return inWeek && matchPgj && matchKat;
   });
 
@@ -451,7 +446,10 @@ function renderPublicSchedulePage() {
   const showSunday = typeof isSundayVisible === 'function' ? isSundayVisible() : true;
   const timeFmt = typeof getTimeFormat === 'function' ? getTimeFormat() : '24h';
   const hiddenSundayCount = !showSunday
-    ? filteredSessions.filter(s => s.Tanggal === curW.datesByHari['Minggu'] || (!s.Tanggal && s.Hari === 'Minggu')).length
+    ? filteredSessions.filter(s => {
+        const tgl = normYmdKey(s.Tanggal);
+        return tgl === curW.datesByHari['Minggu'] || (!tgl && s.Hari === 'Minggu');
+      }).length
     : 0;
 
   document.getElementById('app').innerHTML = `
@@ -495,14 +493,14 @@ function renderPublicSchedulePage() {
               <label class="block text-[11px] font-bold text-slate-500 mb-1">Filter Program</label>
               <select onchange="STATE.filters.kategori = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
                 <option value="">Semua Program</option>
-                ${programs.map(k => `<option value="${esc(k)}" ${STATE.filters.kategori === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}
+                ${programs.map(k => `<option value="${esc(k)}" ${normKey(STATE.filters.kategori) === normKey(k) ? 'selected' : ''}>${esc(k)}</option>`).join('')}
               </select>
             </div>
             <div>
               <label class="block text-[11px] font-bold text-slate-500 mb-1">Filter Pengajar</label>
               <select onchange="STATE.filters.pengajar = this.value; renderPublicSchedulePage()" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold ring-brand">
                 <option value="">Semua Pengajar</option>
-                ${pgjList.map(p => `<option value="${esc(p.ID_Pengajar)}" ${STATE.filters.pengajar === p.ID_Pengajar ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
+                ${pgjList.map(p => `<option value="${esc(p.ID_Pengajar)}" ${sameId(STATE.filters.pengajar, p.ID_Pengajar) ? 'selected' : ''}>${esc(p.Nama)}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -529,8 +527,8 @@ function renderPublicSchedulePage() {
             </button>
             ${pgjList.map(p => {
               const bg = p.Warna_Hex || '#cbd5e1';
-              const active = STATE.filters.pengajar === p.ID_Pengajar;
-              return `<button type="button" data-pgj="${esc(p.ID_Pengajar)}" onclick="STATE.filters.pengajar=(STATE.filters.pengajar===this.dataset.pgj?'':this.dataset.pgj); renderPublicSchedulePage()"
+              const active = sameId(STATE.filters.pengajar, p.ID_Pengajar);
+              return `<button type="button" data-pgj="${esc(p.ID_Pengajar)}" onclick="STATE.filters.pengajar=(sameId(STATE.filters.pengajar, this.dataset.pgj)?'':this.dataset.pgj); renderPublicSchedulePage()"
                 class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${active ? 'ring-2 ring-slate-900 ring-offset-1 scale-105' : 'border-black/10 opacity-90 hover:opacity-100'}"
                 style="background:${esc(bg)}; color:${getContrastColor(bg)};">${esc(p.Nama)}</button>`;
             }).join('')}
@@ -607,7 +605,7 @@ function renderAppShell() {
             const meta = TAB_META[tab];
             const active = STATE.currentTab === tab;
             return `
-              <button data-nav-tab="${tab}" onclick="switchTab('${tab}')"
+              <button type="button" data-nav-tab="${tab}" onclick="switchTab('${tab}')"
                 class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${active ? 'bg-brand text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}">
                 <span class="flex items-center gap-2.5 min-w-0">
                   <i data-lucide="${meta.icon}" class="w-4 h-4 shrink-0"></i>
@@ -620,7 +618,7 @@ function renderAppShell() {
         </nav>
 
         <div class="p-3 border-t border-slate-100 space-y-2">
-          <button onclick="openMyProfileModal()" class="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-100 transition text-left">
+          <button type="button" onclick="openMyProfileModal()" class="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-100 transition text-left">
             ${renderAvatarHTML(STATE.user, 'w-9 h-9', 'text-xs')}
             <div class="min-w-0 flex-1">
               <p class="text-xs font-bold text-slate-900 truncate">${esc(STATE.user.Nama_Tampil)}</p>
@@ -628,7 +626,7 @@ function renderAppShell() {
             </div>
             <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 shrink-0"></i>
           </button>
-          <button onclick="logout()" class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-200 text-rose-600 hover:bg-rose-50 text-xs font-bold transition">
+          <button type="button" onclick="logout()" class="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-slate-200 text-rose-600 hover:bg-rose-50 text-xs font-bold transition">
             <i data-lucide="log-out" class="w-3.5 h-3.5"></i> Keluar
           </button>
         </div>
@@ -652,17 +650,17 @@ function renderAppShell() {
           <div class="flex items-center gap-2 shrink-0">
             <div id="topbar-draft-wrap">
               ${draftCount > 0 ? `
-                <button onclick="switchTab('jadwal')" class="px-2.5 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-center gap-1">
+                <button type="button" onclick="switchTab('jadwal')" class="px-2.5 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-center gap-1">
                   <i data-lucide="save" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Draft</span> (${draftCount})
                 </button>
               ` : ''}
             </div>
-            <button onclick="handleManualRefresh()" title="Sinkronkan Data"
+            <button type="button" onclick="handleManualRefresh()" title="Sinkronkan Data"
               class="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
               <span class="hidden sm:inline">Sinkron</span>
             </button>
-            <button onclick="openMyProfileModal()" class="md:hidden shrink-0" title="Profil Saya">
+            <button type="button" onclick="openMyProfileModal()" class="md:hidden shrink-0" title="Profil Saya">
               ${renderAvatarHTML(STATE.user, 'w-8 h-8', 'text-[11px]')}
             </button>
           </div>
@@ -678,7 +676,7 @@ function renderAppShell() {
           const meta = TAB_META[tab];
           const active = STATE.currentTab === tab;
           return `
-            <button data-bottom-tab="${tab}" onclick="switchTab('${tab}')" class="relative flex flex-col items-center justify-center flex-1 py-1 rounded-xl text-[10px] font-bold transition ${active ? 'text-brand' : 'text-slate-500'}">
+            <button type="button" data-bottom-tab="${tab}" onclick="switchTab('${tab}')" class="relative flex flex-col items-center justify-center flex-1 py-1 rounded-xl text-[10px] font-bold transition ${active ? 'text-brand' : 'text-slate-500'}">
               <i data-lucide="${meta.icon}" class="w-5 h-5 mb-0.5"></i>
               <span class="truncate">${esc(meta.short)}</span>
               ${tab === 'jadwal' && draftCount > 0 ? `<span data-mobile-draft-dot class="absolute top-0.5 right-1/4 w-2 h-2 rounded-full bg-amber-500"></span>` : ''}
@@ -686,7 +684,7 @@ function renderAppShell() {
           `;
         }).join('')}
         ${isAdmin ? `
-          <button data-bottom-more onclick="openMobileDrawer()" class="flex flex-col items-center justify-center flex-1 py-1 rounded-xl text-[10px] font-bold ${DRAWER_ADMIN_TABS.includes(STATE.currentTab) ? 'text-brand' : 'text-slate-500'}">
+          <button type="button" data-bottom-more onclick="openMobileDrawer()" class="flex flex-col items-center justify-center flex-1 py-1 rounded-xl text-[10px] font-bold ${DRAWER_ADMIN_TABS.includes(STATE.currentTab) ? 'text-brand' : 'text-slate-500'}">
             <i data-lucide="menu" class="w-5 h-5 mb-0.5"></i>
             <span>Lainnya</span>
           </button>
@@ -726,7 +724,7 @@ function updateNavActiveAndDraftUI() {
   const topDraftWrap = document.getElementById('topbar-draft-wrap');
   if (topDraftWrap) {
     topDraftWrap.innerHTML = draftCount > 0 ? `
-      <button onclick="switchTab('jadwal')" class="px-2.5 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-center gap-1">
+      <button type="button" onclick="switchTab('jadwal')" class="px-2.5 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-center gap-1">
         <i data-lucide="save" class="w-3.5 h-3.5"></i> <span class="hidden sm:inline">Draft</span> (${draftCount})
       </button>
     ` : '';
@@ -842,7 +840,7 @@ function openMobileDrawer() {
             <p class="text-xs text-slate-500">${esc(STATE.user.Role)}</p>
           </div>
         </div>
-        <button onclick="closeMobileDrawer()" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
+        <button type="button" onclick="closeMobileDrawer()" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
@@ -852,7 +850,7 @@ function openMobileDrawer() {
           const meta = TAB_META[tab];
           const active = STATE.currentTab === tab;
           return `
-            <button onclick="switchTab('${tab}')" class="p-3 rounded-2xl border flex flex-col items-center gap-1.5 text-center transition ${active ? 'bg-brand-soft border-brand text-brand' : 'bg-slate-50 border-slate-200 text-slate-700'}">
+            <button type="button" onclick="switchTab('${tab}')" class="p-3 rounded-2xl border flex flex-col items-center gap-1.5 text-center transition ${active ? 'bg-brand-soft border-brand text-brand' : 'bg-slate-50 border-slate-200 text-slate-700'}">
               <i data-lucide="${meta.icon}" class="w-5 h-5"></i>
               <span class="text-[11px] font-bold leading-tight">${esc(meta.short)}</span>
             </button>
@@ -861,10 +859,10 @@ function openMobileDrawer() {
       </div>
 
       <div class="flex gap-2 pt-2 border-t border-slate-100">
-        <button onclick="closeMobileDrawer(); openMyProfileModal();" class="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5">
+        <button type="button" onclick="closeMobileDrawer(); openMyProfileModal();" class="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5">
           <i data-lucide="user-cog" class="w-4 h-4"></i> Profil Saya
         </button>
-        <button onclick="logout()" class="flex-1 py-2.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5">
+        <button type="button" onclick="logout()" class="flex-1 py-2.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5">
           <i data-lucide="log-out" class="w-4 h-4"></i> Keluar
         </button>
       </div>
@@ -892,15 +890,16 @@ function closeMobileDrawer() {
 function openMyProfileModal() {
   const u = STATE.user;
   if (!u) return;
-  const linkedPgj = u.ID_Pengajar
-    ? (STATE.data?.Pengajar || []).find(p => p.ID_Pengajar === u.ID_Pengajar)
+  const linkedPgj = idKey(u.ID_Pengajar)
+    ? (STATE.data?.Pengajar || []).find(p => sameId(p.ID_Pengajar, u.ID_Pengajar))
     : null;
+  const hasAvatar = Boolean(u.Foto_Data || u.Foto_URL || u.Foto_File_ID);
 
   openModal(`
     <div class="p-6 space-y-4 overflow-y-auto">
       <div class="flex items-center justify-between">
         <h3 class="text-lg font-bold text-slate-900">Profil Saya</h3>
-        <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
+        <button type="button" onclick="closeModal()" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
 
       <div class="flex items-center gap-4 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
@@ -915,7 +914,7 @@ function openMyProfileModal() {
               <input type="file" accept="image/*" class="hidden" data-uid="${esc(u.ID_User)}" onchange="const f=this.files[0]; this.value=''; handleAvatarUpload(f, this.dataset.uid, 'profile')" />
               Ganti Foto
             </label>
-            ${(u.Foto_URL || u.Foto_File_ID) ? `<button type="button" data-uid="${esc(u.ID_User)}" onclick="handleAvatarDelete(this.dataset.uid, 'profile')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">Hapus Foto</button>` : ''}
+            ${hasAvatar ? `<button type="button" data-uid="${esc(u.ID_User)}" onclick="handleAvatarDelete(this.dataset.uid, 'profile')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">Hapus Foto</button>` : ''}
           </div>
         </div>
       </div>
@@ -961,7 +960,7 @@ function openMyProfileModal() {
     try {
       await apiPost('upsertRow', { sheet: 'Users', data: payload, actor: STATE.user.Nama_Tampil });
       STATE.user = { ...STATE.user, Nama_Tampil: nextNama };
-      localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ user: STATE.user }));
+      saveSessionToStorage();
       if (typeof upsertLocalRow === 'function') {
         upsertLocalRow('Users', 'ID_User', { ID_User: u.ID_User, Nama_Tampil: nextNama });
       }
@@ -970,6 +969,7 @@ function openMyProfileModal() {
       showToast('Profil berhasil diperbarui!');
       refreshData({ silent: true }).catch(() => {});
     } catch (err) {
+      if (err?.authExpired) return;
       showToast(err.message, 'error');
       if (submitBtn) submitBtn.disabled = false;
     }
@@ -984,8 +984,8 @@ async function handleAvatarUpload(file, idUser, source = 'profile') {
   try {
     showLoading(true, 'Mengompres & mengunggah foto...');
     const comp = await compressImageFile(file, { maxSize: 360, quality: 0.8 });
-    const targetUser = (STATE.data?.Users || []).find(u => u.ID_User === idUser)
-      || (STATE.user?.ID_User === idUser ? STATE.user : null);
+    const targetUser = (STATE.data?.Users || []).find(u => sameId(u.ID_User, idUser))
+      || (sameId(STATE.user?.ID_User, idUser) ? STATE.user : null);
 
     await apiPost('uploadAsset', {
       type: 'avatar',
@@ -998,20 +998,21 @@ async function handleAvatarUpload(file, idUser, source = 'profile') {
     }, { silent: true });
 
     await refreshData({ silent: true });
+    if (!STATE.user) return;
     renderAppShell();
     if (source === 'user' && typeof openUserModal === 'function') openUserModal(idUser);
     else openMyProfileModal();
     showToast('Foto profil berhasil diunggah!');
   } catch (err) {
-    showToast(err.message, 'error');
+    if (!err?.authExpired) showToast(err.message, 'error');
   } finally {
     showLoading(false);
   }
 }
 
 async function handleAvatarDelete(idUser, source = 'profile') {
-  const targetUser = (STATE.data?.Users || []).find(u => u.ID_User === idUser)
-    || (STATE.user?.ID_User === idUser ? STATE.user : null);
+  const targetUser = (STATE.data?.Users || []).find(u => sameId(u.ID_User, idUser))
+    || (sameId(STATE.user?.ID_User, idUser) ? STATE.user : null);
   try {
     await apiPost('deleteAsset', {
       type: 'avatar',
@@ -1020,12 +1021,13 @@ async function handleAvatarDelete(idUser, source = 'profile') {
       actor: STATE.user.Nama_Tampil
     });
     await refreshData({ silent: true });
+    if (!STATE.user) return;
     renderAppShell();
     if (source === 'user' && typeof openUserModal === 'function') openUserModal(idUser);
     else openMyProfileModal();
     showToast('Foto profil dihapus.');
   } catch (err) {
-    showToast(err.message, 'error');
+    if (!err?.authExpired) showToast(err.message, 'error');
   }
 }
 
@@ -1052,15 +1054,16 @@ function renderDashboardHTML() {
   const pgjList = STATE.data?.Pengajar || [];
   const activePgjList = pgjList.filter(p => p.Status !== 'Nonaktif');
 
-  const weekSessions = sessions.filter(s =>
-    Boolean(s.Tanggal) && s.Tanggal >= curW.startDate && s.Tanggal <= curW.endDate && s.Status_Sesi !== 'Kosong / Libur'
-  );
+  const weekSessions = sessions.filter(s => {
+    const tgl = normYmdKey(s.Tanggal);
+    return Boolean(tgl) && tgl >= curW.startDate && tgl <= curW.endDate && s.Status_Sesi !== 'Kosong / Libur';
+  });
   const weekDone = weekSessions.filter(s => s.Status_Sesi === 'Selesai').length;
   const weekPct = weekSessions.length > 0 ? Math.round((weekDone / weekSessions.length) * 100) : 0;
 
   const todaySessions = sessions
-    .filter(s => s.Tanggal === todayYmd)
-    .sort((a, b) => (a.Jam_Mulai || '').localeCompare(b.Jam_Mulai || ''));
+    .filter(s => normYmdKey(s.Tanggal) === todayYmd)
+    .sort((a, b) => String(a.Jam_Mulai || '').localeCompare(String(b.Jam_Mulai || '')));
   const todayActiveCount = todaySessions.filter(s => s.Status_Sesi !== 'Kosong / Libur').length;
 
   const bills = isAdmin ? calculateStudentBills(curMonth) : [];
@@ -1068,7 +1071,7 @@ function renderDashboardHTML() {
   const totalMasuk = bills.reduce((s, b) => s + b.dibayar, 0);
   const belumLunasCount = bills.filter(b => b.sisa > 0).length;
 
-  const feeData = getTeacherFeeData(curMonth, isAdmin ? '' : (STATE.user.ID_Pengajar || '__NONE__'));
+  const feeData = getTeacherFeeData(curMonth, isAdmin ? '' : (idKey(STATE.user.ID_Pengajar) || '__NONE__'));
   const totalFeeBulan = feeData.reduce((s, f) => s + f.totalFee, 0);
   const totalSesiBulan = feeData.reduce((s, f) => s + f.totalPertemuan, 0);
 
@@ -1089,7 +1092,7 @@ function renderDashboardHTML() {
           <h3 class="text-lg sm:text-xl font-extrabold leading-tight">${esc(cfg.bannerTitle)}</h3>
           <p class="text-xs sm:text-sm ${cfg.bannerStyle === 'minimal' ? 'text-slate-500' : 'opacity-90'}">${esc(cfg.bannerSubtitle)}</p>
         </div>
-        <button onclick="switchTab('jadwal')" class="px-4 py-2.5 rounded-xl text-xs font-bold shrink-0 ${cfg.bannerStyle === 'minimal' ? 'bg-brand text-white' : 'bg-white text-slate-900'} shadow-xs flex items-center gap-1.5">
+        <button type="button" onclick="switchTab('jadwal')" class="px-4 py-2.5 rounded-xl text-xs font-bold shrink-0 ${cfg.bannerStyle === 'minimal' ? 'bg-brand text-white' : 'bg-white text-slate-900'} shadow-xs flex items-center gap-1.5">
           <i data-lucide="calendar-days" class="w-4 h-4"></i> Buka Jadwal
         </button>
       </div>
@@ -1097,7 +1100,7 @@ function renderDashboardHTML() {
   }
 
   // Peringatan khusus Pengajar belum tertaut
-  const unlinkWarn = (!isAdmin && !STATE.user.ID_Pengajar) ? `
+  const unlinkWarn = (!isAdmin && !idKey(STATE.user.ID_Pengajar)) ? `
     <div class="${rad} p-4 bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm flex items-start gap-2.5">
       <i data-lucide="alert-triangle" class="w-5 h-5 text-amber-600 shrink-0 mt-0.5"></i>
       <div>
@@ -1179,22 +1182,22 @@ function renderDashboardHTML() {
           <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs">
             <h4 class="text-sm font-extrabold text-slate-900 mb-3">Aksi Cepat</h4>
             <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-              <button onclick="openSesiModal()" class="p-3 rounded-xl bg-brand-soft border border-brand-soft text-brand text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+              <button type="button" onclick="openSesiModal()" class="p-3 rounded-xl bg-brand-soft border border-brand-soft text-brand text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
                 <i data-lucide="calendar-plus" class="w-4 h-4"></i> Tambah Sesi
               </button>
-              <button onclick="switchTab('absensi')" class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+              <button type="button" onclick="switchTab('absensi')" class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
                 <i data-lucide="clipboard-check" class="w-4 h-4"></i> Isi Absensi
               </button>
-              <button onclick="openMuridModal()" class="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+              <button type="button" onclick="openMuridModal()" class="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
                 <i data-lucide="user-plus" class="w-4 h-4"></i> Tambah Murid
               </button>
-              <button onclick="openKelompokModal()" class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+              <button type="button" onclick="openKelompokModal()" class="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
                 <i data-lucide="layers" class="w-4 h-4"></i> Buat Kelompok
               </button>
-              <button onclick="switchTab('tagihan')" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+              <button type="button" onclick="switchTab('tagihan')" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
                 <i data-lucide="receipt" class="w-4 h-4"></i> Cek Tagihan
               </button>
-              <button onclick="switchTab('fee')" class="p-3 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
+              <button type="button" onclick="switchTab('fee')" class="p-3 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold flex flex-col items-center gap-1.5 hover:opacity-90">
                 <i data-lucide="wallet" class="w-4 h-4"></i> Rekap Fee
               </button>
             </div>
@@ -1203,32 +1206,32 @@ function renderDashboardHTML() {
       }
       return `
         <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs flex flex-wrap gap-2.5">
-          <button onclick="switchTab('jadwal')" class="px-4 py-2.5 rounded-xl bg-brand text-white text-xs font-bold flex items-center gap-1.5"><i data-lucide="calendar-days" class="w-4 h-4"></i> Lihat Jadwal Saya</button>
-          <button onclick="switchTab('absensi')" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5"><i data-lucide="clipboard-check" class="w-4 h-4"></i> Isi Absensi</button>
-          <button onclick="switchTab('fee')" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold flex items-center gap-1.5"><i data-lucide="wallet" class="w-4 h-4"></i> Fee Bulan Ini</button>
+          <button type="button" onclick="switchTab('jadwal')" class="px-4 py-2.5 rounded-xl bg-brand text-white text-xs font-bold flex items-center gap-1.5"><i data-lucide="calendar-days" class="w-4 h-4"></i> Lihat Jadwal Saya</button>
+          <button type="button" onclick="switchTab('absensi')" class="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5"><i data-lucide="clipboard-check" class="w-4 h-4"></i> Isi Absensi</button>
+          <button type="button" onclick="switchTab('fee')" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold flex items-center gap-1.5"><i data-lucide="wallet" class="w-4 h-4"></i> Fee Bulan Ini</button>
         </div>
       `;
     },
 
     today_schedule: () => {
       const pgjMap = {};
-      pgjList.forEach(p => { pgjMap[p.ID_Pengajar] = p; });
+      pgjList.forEach(p => { pgjMap[idKey(p.ID_Pengajar)] = p; });
       const rngMap = {};
-      (STATE.data?.Ruangan || []).forEach(r => { rngMap[r.ID_Ruangan] = r; });
+      (STATE.data?.Ruangan || []).forEach(r => { rngMap[idKey(r.ID_Ruangan)] = r; });
 
       return `
         <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs space-y-3">
           <div class="flex items-center justify-between">
             <h4 class="text-sm font-extrabold text-slate-900">Jadwal Hari Ini (${esc(getHariName(new Date()))}, ${esc(formatShortDate(todayYmd))})</h4>
-            <button onclick="switchTab('jadwal')" class="text-xs font-bold text-brand hover:underline">Lihat Minggu Ini</button>
+            <button type="button" onclick="switchTab('jadwal')" class="text-xs font-bold text-brand hover:underline">Lihat Minggu Ini</button>
           </div>
           ${todaySessions.length === 0 ? `
             <p class="text-xs text-slate-400 py-6 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200">Tidak ada jadwal kelas hari ini.</p>
           ` : `
             <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
               ${todaySessions.map(s => {
-                const pgj = pgjMap[s.ID_Pengajar];
-                const rng = rngMap[s.ID_Ruangan];
+                const pgj = pgjMap[idKey(s.ID_Pengajar)];
+                const rng = rngMap[idKey(s.ID_Ruangan)];
                 const isLibur = s.Status_Sesi === 'Kosong / Libur';
                 const isDone = s.Status_Sesi === 'Selesai';
                 const color = isLibur ? '#cbd5e1' : (pgj?.Warna_Hex || '#94a3b8');
@@ -1243,7 +1246,7 @@ function renderDashboardHTML() {
                       </div>
                     </div>
                     ${canAbsen ? `
-                      <button onclick="openAbsensiModal('${esc(s.ID_Sesi)}')" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 ${isDone ? 'bg-emerald-50 text-emerald-700' : 'bg-brand-soft text-brand'}">
+                      <button type="button" data-sesi-id="${esc(s.ID_Sesi)}" onclick="openAbsensiModal(this.dataset.sesiId)" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 ${isDone ? 'bg-emerald-50 text-emerald-700' : 'bg-brand-soft text-brand'}">
                         ${isDone ? '✓ Edit' : 'Absen'}
                       </button>
                     ` : `<span class="text-[10px] font-bold px-2 py-1 rounded-lg bg-slate-100 text-slate-500">${esc(isLibur ? 'Libur' : 'Draft')}</span>`}
@@ -1293,13 +1296,18 @@ function renderDashboardHTML() {
           return false;
         });
         if (needComplete.length > 0) {
-          items.push({ tone: 'amber', text: `${needComplete.length} murid aktif perlu dilengkapi datanya / tarifnya masih Rp0.`, action: `STATE.filters.muridSearch=''; switchTab('murid')`, btn: 'Cek Murid' });
+          items.push({
+            tone: 'amber',
+            text: `${needComplete.length} murid aktif perlu dilengkapi datanya / tarifnya masih Rp0.`,
+            action: `STATE.filters.muridSearch=''; STATE.filters.muridStatus='Aktif'; STATE.filters.muridProgram=''; STATE.filters.muridIncomplete=true; switchTab('murid')`,
+            btn: 'Cek Murid'
+          });
         }
         const noGroup = activeMurids.filter(m => getKelompokOfMurid(m.ID_Murid).length === 0);
         if (noGroup.length > 0) {
           items.push({ tone: 'sky', text: `${noGroup.length} murid aktif belum terdaftar di kelompok belajar manapun.`, action: `switchTab('kelompok')`, btn: 'Atur Kelompok' });
         }
-        const unlinkedPgj = activePgjList.filter(p => !(STATE.data?.Users || []).some(u => u.ID_Pengajar === p.ID_Pengajar));
+        const unlinkedPgj = activePgjList.filter(p => !(STATE.data?.Users || []).some(u => sameId(u.ID_Pengajar, p.ID_Pengajar)));
         if (unlinkedPgj.length > 0) {
           items.push({ tone: 'slate', text: `${unlinkedPgj.length} pengajar belum memiliki akun login tertaut.`, action: `STATE.filters.masterTab='pengajar'; switchTab('master')`, btn: 'Lihat' });
         }
@@ -1312,10 +1320,18 @@ function renderDashboardHTML() {
           items.push({ tone: 'slate', text: `Ada ${oldCount} jadwal lebih dari 3 bulan yang bisa dibersihkan.`, action: `STATE.filters.settingTab='sistem'; switchTab('pengaturan')`, btn: 'Bersihkan' });
         }
         if (belumLunasCount > 0) {
-          items.push({ tone: 'amber', text: `${belumLunasCount} tagihan murid bulan ${formatBulanSaja(curMonth)} belum lunas (${formatRp(totalPiutang)}).`, action: `STATE.filters.bulan='${curMonth}'; STATE.filters.tagihanStatus='Belum'; switchTab('tagihan')`, btn: 'Tagihan' });
+          const hasBelum = bills.some(b => b.status === 'Belum');
+          const hasDP = bills.some(b => b.status === 'DP');
+          const nextTagihanStatus = (hasBelum && hasDP) ? '' : (hasBelum ? 'Belum' : 'DP');
+          items.push({
+            tone: 'amber',
+            text: `${belumLunasCount} tagihan murid bulan ${formatBulanSaja(curMonth)} belum lunas (${formatRp(totalPiutang)}).`,
+            action: `STATE.filters.bulan='${curMonth}'; STATE.filters.tagihanStatus='${nextTagihanStatus}'; switchTab('tagihan')`,
+            btn: 'Tagihan'
+          });
         }
       } else {
-        const pendingMine = weekSessions.filter(s => s.Status_Sesi !== 'Selesai' && s.Tanggal <= todayYmd);
+        const pendingMine = weekSessions.filter(s => s.Status_Sesi !== 'Selesai' && normYmdKey(s.Tanggal) <= todayYmd);
         if (pendingMine.length > 0) {
           items.push({ tone: 'amber', text: `Ada ${pendingMine.length} sesi minggu ini yang belum selesai diabsen.`, action: `switchTab('absensi')`, btn: 'Isi Absen' });
         }
@@ -1344,7 +1360,7 @@ function renderDashboardHTML() {
             ${items.map(it => `
               <div class="p-3 rounded-xl border ${toneMap[it.tone] || toneMap.slate} flex items-center justify-between gap-2 text-xs font-semibold">
                 <span>${esc(it.text)}</span>
-                <button onclick="${it.action}" class="px-2.5 py-1 rounded-lg bg-white border border-black/10 text-[11px] font-bold shrink-0 hover:bg-slate-50">${esc(it.btn)}</button>
+                <button type="button" onclick="${it.action}" class="px-2.5 py-1 rounded-lg bg-white border border-black/10 text-[11px] font-bold shrink-0 hover:bg-slate-50">${esc(it.btn)}</button>
               </div>
             `).join('')}
           </div>
@@ -1358,13 +1374,13 @@ function renderDashboardHTML() {
         <div class="bg-white border border-slate-200 ${rad} ${pad} shadow-xs space-y-3">
           <div class="flex items-center justify-between">
             <h4 class="text-sm font-extrabold text-slate-900">Ringkasan Pengajar Aktif</h4>
-            <button onclick="STATE.filters.masterTab='pengajar'; switchTab('master')" class="text-xs font-bold text-brand hover:underline">Kelola</button>
+            <button type="button" onclick="STATE.filters.masterTab='pengajar'; switchTab('master')" class="text-xs font-bold text-brand hover:underline">Kelola</button>
           </div>
           ${activePgjList.length === 0 ? `<p class="text-xs text-slate-400">Belum ada pengajar.</p>` : `
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               ${activePgjList.map(p => {
-                const f = feeData.find(x => x.pengajar.ID_Pengajar === p.ID_Pengajar);
-                const wCount = weekSessions.filter(s => s.ID_Pengajar === p.ID_Pengajar).length;
+                const f = feeData.find(x => sameId(x.pengajar.ID_Pengajar, p.ID_Pengajar));
+                const wCount = weekSessions.filter(s => sameId(s.ID_Pengajar, p.ID_Pengajar)).length;
                 const bg = p.Warna_Hex || '#cbd5e1';
                 return `
                   <div class="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
